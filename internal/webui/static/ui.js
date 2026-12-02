@@ -176,9 +176,13 @@ function initEntryEditors(root) {
     const routeSide = box.querySelector('.entry-routes');
     const routeValues = box.querySelector('.route-values');
     const routeTemplate = box.querySelector('.route-options');
+    const defaultRoute = box.dataset.default || 'awg1-awg2';
     let oldLines = t.value.replace(/\r/g, '').split('\n');
     let routes = routeValues ? routeValues.value.replace(/\r/g, '').split('\n') : [];
-    const syncRouteValue = () => { if (routeValues) routeValues.value = routes.join('\n'); };
+    const stripeRows = () => {
+      if (routeSide) box.style.setProperty('--entry-lines', t.value ? oldLines.length : 0);
+    };
+    const syncRouteValue = () => { if (routeValues) routeValues.value = t.value ? routes.join('\n') : ''; };
     const reconcileRoutes = () => {
       if (!routeValues) return;
       const next = t.value.replace(/\r/g, '').split('\n'), used = new Set(), kept = [];
@@ -186,7 +190,7 @@ function initEntryEditors(root) {
         let at = i < oldLines.length && next[i] === oldLines[i] ? i : -1;
         if (at < 0) at = oldLines.findIndex((line, j) => !used.has(j) && line === next[i]);
         if (at >= 0) used.add(at);
-        kept.push(at >= 0 && routes[at] ? routes[at] : (box.dataset.default || 'awg1-awg2'));
+        kept.push(at >= 0 && routes[at] ? routes[at] : defaultRoute);
       }
       oldLines = next; routes = kept; syncRouteValue();
     };
@@ -207,7 +211,7 @@ function initEntryEditors(root) {
           const line = document.createElement('div');
           if (row.kind === 'blank' || row.kind === 'comment') return line;
           const select = routeTemplate.content.querySelector('select').cloneNode(true);
-          select.value = routes[i] || box.dataset.default || 'awg1-awg2';
+          select.value = routes[i] || defaultRoute;
           select.addEventListener('change', () => { routes[i] = select.value; syncRouteValue(); });
           line.append(select); return line;
         }));
@@ -223,10 +227,22 @@ function initEntryEditors(root) {
       const rows = await r.json().catch(() => null);
       if (mine === serial && rows) draw(rows);
     };
-    const later = () => { reconcileRoutes(); clearTimeout(timer); timer = setTimeout(classify, 120); };
-    t.addEventListener('input', later);
+    t.addEventListener('input', () => {
+      reconcileRoutes();
+      stripeRows();
+      serial++;
+      clearTimeout(timer);
+      timer = setTimeout(classify, 120);
+    });
+    if (routeValues && routeSide) routeValues.addEventListener('input', () => {
+      routes = routeValues.value.split('\n');
+      for (const [i, line] of Array.from(routeSide.children).entries()) {
+        const select = line.firstElementChild;
+        if (select) select.value = routes[i] || defaultRoute;
+      }
+    });
     t.addEventListener('scroll', () => { side.scrollTop = t.scrollTop; if (routeSide) routeSide.scrollTop = t.scrollTop; });
-    syncRouteValue();
+    stripeRows();
     classify();
   }
 }
@@ -290,17 +306,23 @@ function freshen(root) {
   }
 }
 
+function refreshRoutingLists() {
+  const sec = sections.get('lists');
+  if (!sec) return;
+  for (const el of sec.querySelectorAll('[data-fresh]')) if (!dirty(el)) poll(el);
+}
+
+// The route pickers are drawn from the form's routes textarea. Compare and
+// restore that field, which holds the saved defaults and the current edits.
+const editableFields = 'textarea, input, select:not(.entry-routes select)';
+
 // dirty: whether a part has a field changed and not saved
 function dirty(el) {
-  for (const f of el.querySelectorAll('textarea, input, select')) {
+  for (const f of el.querySelectorAll(editableFields)) {
     if (f.type === 'checkbox' || f.type === 'radio') {
       if (f.checked !== f.defaultChecked) return true;
     } else if (f.tagName === 'SELECT') {
-      // with no option marked selected the browser shows the first: that is
-      // the default, not an edit. A list's picker of programs online has
-      // none marked, and its part -- every list's -- was taken for edited
-      // and never drawn anew when its page came back: a site added from
-      // Live was not in the list until the page was reloaded
+      // With no option marked selected, a single-select shows its first option.
       const marked = [...f.options].some(o => o.defaultSelected);
       for (const [i, o] of [...f.options].entries()) {
         if (o.selected !== (marked ? o.defaultSelected : i === 0 && !f.multiple)) return true;
@@ -315,7 +337,7 @@ function dirty(el) {
 // return, not applied, and looked as if it were.
 function revert(el) {
   if (!dirty(el)) return false;
-  for (const f of el.querySelectorAll('textarea, input, select')) {
+  for (const f of el.querySelectorAll(editableFields)) {
     let was = false;
     if (f.type === 'checkbox' || f.type === 'radio') {
       was = f.checked !== f.defaultChecked;
@@ -722,7 +744,7 @@ async function poll(el) {
     const r = await fetch(url, {signal: AbortSignal.timeout(15000)}).catch(() => null);
     if (!r || !r.ok) return;
     const html = await r.text();
-    if (!current() || selectedIn(el)) return;
+    if (!current() || selectedIn(el) || (el.dataset.fresh && dirty(el))) return;
     // the same as drawn: nothing to lay out again -- the verdicts' table
     // came every ten seconds, and took a tenth of a second each time
     if (html === el._html) return;

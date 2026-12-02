@@ -170,6 +170,8 @@ function makeRowMenu(W) {
       const res = await fetch('/act/liveadd', {method: 'POST', body});
       if (!res.ok) throw new Error((await res.text()).trim() || res.status + ' ' + res.statusText);
       const j = await res.json();
+      // The reply can report a warning even when the rules were saved.
+      refreshRoutingLists();
       toast(j.msg, j.ok);
     } catch (e) {
       toast(W.notSent + ' ' + e.message, false);
