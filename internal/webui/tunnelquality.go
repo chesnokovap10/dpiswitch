@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,8 +29,8 @@ import (
 // has no such figure.
 
 type tunnelQuality struct {
-	Median  int // ms, the handshakes of the last hour
-	Usual   int // ms, of the journal before it
+	Median  float64 // ms, the handshakes of the last hour
+	Usual   float64 // ms, of the journal before it
 	SlowPct int
 	Samples int
 	Poor    bool
@@ -96,26 +98,30 @@ func readShakes(path string, tail int64) []shake {
 	}
 }
 
-func medianMs(s []shake) int {
+func medianMs(s []shake) float64 {
 	ms := make([]int, len(s))
 	for i, x := range s {
 		ms[i] = x.ms
 	}
 	slices.Sort(ms)
-	return ms[len(ms)/2]
+	mid := len(ms) / 2
+	if len(ms)%2 == 0 {
+		return (float64(ms[mid-1]) + float64(ms[mid])) / 2
+	}
+	return float64(ms[mid])
 }
 
 // judgeQuality: the last hour's handshakes against the usual one. Slow is
 // three times the usual and no less than 300 ms: a retransmission, not a
 // far server.
-func judgeQuality(recent []shake, usual int) (tunnelQuality, bool) {
+func judgeQuality(recent []shake, usual float64) (tunnelQuality, bool) {
 	if len(recent) == 0 || usual <= 0 {
 		return tunnelQuality{}, false
 	}
 	limit := max(3*usual, 300)
 	slow := 0
 	for _, x := range recent {
-		if x.ms > limit {
+		if float64(x.ms) > limit {
 			slow++
 		}
 	}
@@ -130,7 +136,7 @@ type qualityCache struct {
 	q       tunnelQuality
 	ok      bool
 	usualAt time.Time
-	usual   int
+	usual   float64
 	validAt time.Time
 }
 
@@ -181,5 +187,12 @@ func quality(name string) (tunnelQuality, bool) {
 
 // qualityText: the line under a tunnel's state
 func qualityText(lang string, q tunnelQuality) string {
-	return fmt.Sprintf(tr(lang, "TLS through awg1: median %d ms, usually %d · %d%% slow · %d samples in the last hour"), q.Median, q.Usual, q.SlowPct, q.Samples)
+	formatMs := func(ms float64) string {
+		s := strconv.FormatFloat(ms, 'f', -1, 64)
+		if lang == "ru" {
+			s = strings.Replace(s, ".", ",", 1)
+		}
+		return s
+	}
+	return fmt.Sprintf(tr(lang, "TLS through awg1: median %s ms, usually %s · %d%% slow · %d samples in the last hour"), formatMs(q.Median), formatMs(q.Usual), q.SlowPct, q.Samples)
 }

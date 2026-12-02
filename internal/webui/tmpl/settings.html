@@ -21,8 +21,8 @@
     <p>{{.T "It is a complete portable copy of DPI Switch: program settings, both tunnel connection files with private keys, routing lists and presets. Anyone who gets the archive may be able to use your tunnel credentials. Store it as securely as a password and do not send it to others."}}</p>
   </div>
   <div class="archive-choice">
-    <div><b>{{.T "Save settings"}}</b><span class="hint">{{.T "Download the current complete configuration as one ZIP archive."}}</span></div>
-    <a class="button primary" href="/settings/archive" download>{{.T "Download ZIP"}}</a>
+    <div><b>{{.T "Save settings"}}</b><span class="hint">{{.T "Save the current complete configuration as one ZIP archive."}}</span></div>
+    <a class="button primary" href="/settings/archive" download>{{.T "Save ZIP"}}</a>
   </div>
   <form method="post" action="/act/settingsarchive" enctype="multipart/form-data" data-settings-archive data-reset
     data-file-error="{{.T "Choose a DPI Switch settings ZIP archive."}}">

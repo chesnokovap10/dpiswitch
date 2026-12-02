@@ -41,7 +41,7 @@ func TestTunnelQuality(t *testing.T) {
 	line(now.Add(-time.Minute), "quic", true, 4000)
 	write()
 	q, ok := new(qualityCache).get(path, now)
-	if !ok || q.Poor || q.SlowPct != 0 || q.Median != 125 || q.Usual != 120 {
+	if !ok || q.Poor || q.SlowPct != 0 || q.Median != 125 || q.Usual != 119.5 {
 		t.Fatalf("a good hour: %+v %v", q, ok)
 	}
 	// 5 of 15 took a retransmission
@@ -54,7 +54,7 @@ func TestTunnelQuality(t *testing.T) {
 	if !ok || !q.Poor || q.SlowPct != 33 {
 		t.Fatalf("a poor hour: %+v %v", q, ok)
 	}
-	if s := qualityText("ru", q); s != fmt.Sprintf("TLS через awg1: медиана %d мс, обычно 120 · медленных %d%% · замеров за час: %d", q.Median, q.SlowPct, q.Samples) {
+	if s := qualityText("ru", q); s != "TLS через awg1: медиана 125 мс, обычно 119,5 · медленных 33% · замеров за час: 15" {
 		t.Errorf("said %q", s)
 	}
 	// When the oldest of exactly eight samples crosses the one-hour edge,
@@ -74,5 +74,22 @@ func TestTunnelQuality(t *testing.T) {
 	}
 	if _, ok := c.get(path, now.Add(2*time.Minute)); ok {
 		t.Error("a quality kept with no journal")
+	}
+}
+
+func TestTunnelQualityWarningRendering(t *testing.T) {
+	samples := []shake{{ms: 4084}, {ms: 3300}, {ms: 3993}, {ms: 3200}, {ms: 6200}, {ms: 3100}, {ms: 4900}, {ms: 5580}}
+	q, ok := judgeQuality(samples, 215)
+	if !ok || q.Median != 4038.5 || !q.Poor {
+		t.Fatalf("expected a median of 4038.5 ms and a quality warning: %+v, valid %v", q, ok)
+	}
+	a := tunArg{V: &view{Lang: "ru"}, Name: "awg1", Alive: true, Note: "75 ms", HasQ: true, Q: q}
+	body, err := drawn("tunpill", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body, `<span class="pill ok">контрольная проверка отвечает · 75 ms</span>`) ||
+		!strings.Contains(body, `<span class="warn-t">TLS через awg1: медиана 4038,5 мс`) {
+		t.Fatalf("expected the TLS warning beside a successful health check: %s", body)
 	}
 }
