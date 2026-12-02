@@ -49,15 +49,12 @@
   <p class="hint">{{.T "A preset applies when no explicit routing rule matches the connection. By default it strictly uses the tunnel order from Settings: disabled tunnels are skipped, but there is no direct fallback. Switching a preset immediately moves its open connections."}}</p>
   <form method="post" action="/act/preset" data-swap="presets" data-instant="1" class="presets" data-preset-tree>
     {{range .PresetGroups}}
-    <details data-grp="presets-{{.ID}}" class="preset-group">
-      <summary>
-        <label><input type="checkbox" name="category:{{.ID}}" data-preset-group {{if .On}}checked{{end}} {{if not .Presets}}disabled{{end}} {{if .Mixed}}data-mixed="1" aria-checked="mixed"{{else}}aria-checked="{{.On}}"{{end}}>
-          <span>{{.Title}}</span></label>
-        <small data-preset-count>{{.Selected}} / {{len .Presets}}</small>
-        {{if .Custom}}<button type="button" data-open="dlg-category-{{.ID}}">{{$v.T "Rename"}}</button>
-        <button class="danger" form="categorydel" name="id" value="{{.ID}}" data-busy="{{$v.T "Deleting…"}}"
-          data-confirm="{{$v.Tf "Delete the category “%s”? Its presets will be moved to Other." .Title}}">{{$v.T "Delete"}}</button>{{end}}
-      </summary>
+    <div class="preset-group">
+      <details data-grp="presets-{{.ID}}">
+        <summary>
+          <span>{{.Title}}</span>
+          <small data-preset-count>{{.Selected}} / {{len .Presets}}</small>
+        </summary>
       <div class="preset-children">
     {{range .Presets}}
     <div class="p">
@@ -69,7 +66,14 @@
     </div>
     {{end}}
       </div>
-    </details>
+      </details>
+      <div class="preset-controls">
+        <label><input type="checkbox" name="category:{{.ID}}" aria-label="{{.Title}}" data-preset-group {{if .On}}checked{{end}} {{if not .Presets}}disabled{{end}} {{if .Mixed}}data-mixed="1" aria-checked="mixed"{{else}}aria-checked="{{.On}}"{{end}}></label>
+        {{if .Custom}}<button type="button" data-open="dlg-category-{{.ID}}">{{$v.T "Rename"}}</button>
+        <button class="danger" form="categorydel" name="id" value="{{.ID}}" data-busy="{{$v.T "Deleting…"}}"
+          data-confirm="{{$v.Tf "Delete the category “%s”? Its presets will be moved to Other." .Title}}">{{$v.T "Delete"}}</button>{{end}}
+      </div>
+    </div>
     {{else}}
     <p class="muted">{{.T "No presets: add one below."}}</p>
     {{end}}
