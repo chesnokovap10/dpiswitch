@@ -211,6 +211,7 @@ function initEntryEditors(root) {
           const line = document.createElement('div');
           if (row.kind === 'blank' || row.kind === 'comment') return line;
           const select = routeTemplate.content.querySelector('select').cloneNode(true);
+          select.id = routeSide.id + '-' + (i + 1);
           select.value = routes[i] || defaultRoute;
           select.addEventListener('change', () => { routes[i] = select.value; syncRouteValue(); });
           line.append(select); return line;

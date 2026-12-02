@@ -25,7 +25,7 @@
       data-site="{{.T "site"}}" data-ip="{{.T "IP address"}}" data-network="{{.T "network"}}" data-program="{{.T "program"}}" data-comment="{{.T "comment"}}" data-presets="{{.T "presets"}}" data-error="{{.T "error"}}">
       <textarea name="entries" wrap="off" spellcheck="false" placeholder="enabled_presets&#10;example.com&#10;+.example.org&#10;telegram.exe">{{lines .Data.TunnelEntries}}</textarea>
       <textarea name="routes" class="route-values" hidden>{{lines .Data.Routes}}</textarea>
-      <div class="entry-routes" aria-label="{{.T "Route"}}"></div>
+      <div id="tunnel-entry-routes" class="entry-routes" aria-label="{{.T "Route"}}"></div>
       <div class="entry-types" aria-label="{{.T "Recognized as"}}"></div>
       <template class="route-options"><select aria-label="{{.T "Route"}}">
         <option value="direct">direct</option>
