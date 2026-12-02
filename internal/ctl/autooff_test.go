@@ -44,6 +44,10 @@ func TestAutoSwitchOffAtOnce(t *testing.T) {
 				{"id":"tun","rule":"Match","rulePayload":"","chains":["awg1","tunnel"]},
 				{"id":"tun-a","rule":"Match","chains":["awg1","tunnel"],"metadata":
 					{"host":"a.example","destinationPort":"443","network":"tcp","sourceIP":"198.18.0.1"}},
+				{"id":"tun-a2","rule":"Match","chains":["awg2","tunnel-default"],"metadata":
+					{"host":"a.example","destinationPort":"443","network":"tcp","sourceIP":"198.18.0.1"}},
+				{"id":"preset-a","rule":"RuleSet","rulePayload":"enabled-presets","chains":["awg2"],"metadata":{"host":"a.example"}},
+				{"id":"app-a","rule":"RuleSet","rulePayload":"force-tunnel1-apps","chains":["awg1"],"metadata":{"host":"a.example"}},
 				{"id":"probe-a","rule":"Match","chains":["awg1"],"metadata":
 					{"host":"a.example","destinationPort":"443","network":"tcp","sourceIP":"127.0.0.1","inboundName":"probe-tunnel"}},
 				{"id":"pinned-a","rule":"RuleSet","rulePayload":"force-tunnel","chains":["awg1"],"metadata":
@@ -93,7 +97,7 @@ func TestAutoSwitchOffAtOnce(t *testing.T) {
 	got := append([]string(nil), closed...)
 	mu.Unlock()
 	sort.Strings(got)
-	if want := []string{"tun", "tun-a"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"tun", "tun-a", "tun-a2"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("closed %v, want %v", got, want)
 	}
 	if !strings.Contains(strings.Join(listRules(paths.ObserveAll()), " "), "NETWORK") {
@@ -123,7 +127,8 @@ func TestAutoSwitchOffAtOnce(t *testing.T) {
 	mu.Lock()
 	got = append([]string(nil), closed...)
 	mu.Unlock()
-	if want := []string{"tun-a"}; !reflect.DeepEqual(got, want) {
+	sort.Strings(got)
+	if want := []string{"tun-a", "tun-a2"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("closed on turning on %v, want %v", got, want)
 	}
 	if !reflect.DeepEqual(listRules(cfg.ListPath), []string{"a.example"}) {
@@ -154,6 +159,10 @@ func TestModeCloses(t *testing.T) {
 				{"id":"lan","rule":"IPCIDR","rulePayload":"192.168.0.0/16","chains":["DIRECT"]},
 				{"id":"tun","rule":"Match","chains":["awg1","tunnel"],"metadata":{"host":"t.example"}},
 				{"id":"preset","rule":"RuleSet","rulePayload":"presets","chains":["awg2","tunnel2"]},
+				{"id":"preset-direct","rule":"RuleSet","rulePayload":"enabled-presets","chains":["DIRECT"]},
+				{"id":"rule-direct-fallback","rule":"RuleSet","rulePayload":"awg2-hosts-ip","chains":["DIRECT"]},
+				{"id":"rule-awg2","rule":"RuleSet","rulePayload":"force-tunnel2-ip","chains":["awg2"]},
+				{"id":"inherited","rule":"AND","rulePayload":"((DomainRegex,.+) && (RuleSet,inherit-ip))","chains":["direct-split"]},
 				{"id":"ft","rule":"RuleSet","rulePayload":"force-tunnel","chains":["awg1"],"metadata":{"host":"f.example"}},
 				{"id":"d-tun","rule":"Match","chains":["awg1","tunnel"],"metadata":{"host":"d.example"}},
 				{"id":"app-tun","rule":"RuleSet","rulePayload":"presets","chains":["awg2","tunnel2"],"metadata":{"process":"X.EXE"}},
@@ -173,15 +182,15 @@ func TestModeCloses(t *testing.T) {
 		awg2     bool // switched on or off by the change
 		want     []string
 	}{
-		// the always-tunnel list stays in the tunnel in observe only
-		{ModeOn, ModeObserve, false, []string{"app-tun", "d-tun", "preset", "tun"}},
-		// tunnel only keeps the always-direct list direct
-		{ModeOn, ModeTunnel, false, []string{"det", "obs"}},
+		{ModeOn, ModeObserve, false, []string{"d-tun", "inherited", "tun"}},
+		{ModeOn, ModeTunnel, false, []string{"det", "inherited", "obs"}},
+		{ModeTunnel, ModeObserve, false, []string{"d-tun", "inherited", "tun"}},
+		{ModeObserve, ModeTunnel, false, []string{"det", "inherited", "obs"}},
 		{ModeObserve, ModeOn, false, []string{"obs"}},
 		{ModeTunnel, ModeOn, false, []string{"obs"}},
 		// awg2 switched on with the mode: what its list takes moves too,
 		// and what its presets routed when it is switched off
-		{ModeTunnel, ModeOn, true, []string{"app-tun", "obs", "preset", "tun"}},
+		{ModeTunnel, ModeOn, true, []string{"app-tun", "obs", "preset", "rule-direct-fallback", "tun"}},
 	} {
 		mu.Lock()
 		closed = nil
@@ -190,7 +199,9 @@ func TestModeCloses(t *testing.T) {
 		if c.awg2 {
 			awg2 = awg2Moved()
 		}
-		closeRerouted(Config{}, a, c.from, c.to, awg2)
+		if n := closeRerouted(a, c.to, nil, awg2); n != len(c.want) {
+			t.Errorf("%s -> %s closed %d connections, want %d", c.from, c.to, n, len(c.want))
+		}
 		mu.Lock()
 		got := append([]string(nil), closed...)
 		mu.Unlock()

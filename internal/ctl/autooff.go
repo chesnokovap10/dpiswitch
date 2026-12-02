@@ -124,67 +124,44 @@ func enableAuto(cfg Config) {
 	listMu.Unlock()
 }
 
-// turnOn carries out auto-switch turned back on, at once, as disableAuto
-// does turning it off: the lists are written from memory and the open
-// connections they now send direct are closed. It only woke the main loop,
-// which took it after the cycle it was in -- and even then the connections
-// a browser already held kept going through the tunnel: speedtest.ru showed
-// the tunnel's address for a minute after the switch.
-func turnOn(cfg Config, a *api, st *state) {
-	enableAuto(cfg)
-	id := st.current()
-	if id == "" || id == noNetwork {
-		return // the main loop writes them once it knows the network
+// detectorMovesAfterSwitch matches tunnelled connections the restored
+// detector rules send direct or refuse.
+func detectorMovesAfterSwitch(cfg Config, st *state, id string) func(connection) bool {
+	rules := slices.Concat(listRules(cfg.ListPath), listRules(cfg.SplitListPath), listRules(cfg.FamilyDirectPath), listRules(cfg.RefusePath))
+	familyTunnel := listRules(cfg.FamilyTunnelPath)
+	inherit := listRules(cfg.InheritPath)
+	hold := listRules(cfg.HoldPath)
+	var inheritNets []netip.Prefix
+	for _, text := range listRules(cfg.InheritIPPath) {
+		if prefix, err := netip.ParsePrefix(text); err == nil {
+			inheritNets = append(inheritNets, prefix)
+		}
 	}
-	syncList(cfg, a, st, id, true)
-	if n := closeTunnelledNowDirect(cfg, a, st, id); n > 0 {
-		log.Printf("auto-switch enabled: %d open connections the lists now send direct closed", n)
+	var addressPorts map[string]map[int]bool
+	if cfg.AddrListPath != "" {
+		addressPorts = st.verifiedAddrPorts(id)
 	}
-}
-
-// closeTunnelledNowDirect closes the open tunnel connections the detector's
-// lists now send direct: the core routes a connection once, when it opens.
-// The user's own lists stand above the detector's, so what they routed is
-// left alone; so are the prober's own connections.
-func closeTunnelledNowDirect(cfg Config, a *api, st *state, id string) int {
-	conns, err := a.connections()
-	if err != nil {
-		log.Printf("cannot read connections: %v", err)
-		return 0
+	matches := func(rules []string, host string) bool {
+		return slices.ContainsFunc(rules, func(r string) bool { return MatchDomainRule(r, host) })
 	}
-	rules := listRules(cfg.ListPath)
-	if cfg.SplitListPath != "" {
-		rules = append(rules, listRules(cfg.SplitListPath)...)
-	}
-	// inheritance by domain; by network it needs the name's address, and a
-	// connection it misses is routed so at its next opening
-	if cfg.InheritPath != "" {
-		rules = append(rules, listRules(cfg.InheritPath)...)
-	}
-	direct := func(c connection) bool {
+	return func(c connection) bool {
+		ip, err := netip.ParseAddr(c.Metadata.DestinationIP)
 		if dom := c.domain(); dom != "" {
-			for _, r := range rules {
-				if MatchDomainRule(r, dom) {
-					return true
-				}
+			switch {
+			case matches(familyTunnel, dom):
+				return false
+			case matches(rules, dom):
+				return true
+			case matches(hold, dom):
+				return false
+			default:
+				return matches(inherit, dom) || err == nil && slices.ContainsFunc(inheritNets, func(p netip.Prefix) bool {
+					return p.Contains(ip.Unmap())
+				})
 			}
-			return false
 		}
-		return cfg.AddrListPath != "" && strings.EqualFold(c.Metadata.Network, "tcp") &&
-			len(st.onNode(id, c.Metadata.DestinationIP, c.port())) > 0
+		return err == nil && strings.EqualFold(c.Metadata.Network, "tcp") && addressPorts[ip.Unmap().String()][c.port()]
 	}
-	n := 0
-	for _, c := range conns {
-		if c.ID == "" || !c.viaTunnel(cfg.ProxyName) || c.pinned() || c.fromProbe() || !direct(c) {
-			continue
-		}
-		if err := a.closeConnection(c.ID); err != nil {
-			log.Printf("connection %s not closed: %v", c.ID, err)
-			continue
-		}
-		n++
-	}
-	return n
 }
 
 // closeDetectorDirect closes the open connections the detector's lists sent
@@ -350,7 +327,7 @@ func closeVerifiedSplit(a *api, st *state, id string) int {
 	n := 0
 	for _, c := range conns {
 		dom := c.domain()
-		if c.ID == "" || dom == "" || c.fromProbe() || c.pinned() {
+		if c.ID == "" || dom == "" || c.fromProbe() || c.fixedModeRoute() {
 			continue
 		}
 		matched := false
@@ -381,13 +358,19 @@ func switchMode(cfg Config, a *api, st *state, from, to string, awg2Flipped bool
 	syncUserFiles(a)
 	syncRoutes(a)
 	listMu.Unlock()
+	id := st.current()
+	var detectorMoves func(connection) bool
 	if to == ModeOn {
-		turnOn(cfg, a, st)
+		enableAuto(cfg)
+		if id != "" && id != noNetwork {
+			syncList(cfg, a, st, id, true)
+			detectorMoves = detectorMovesAfterSwitch(cfg, st, id)
+		}
 	} else {
 		disableAuto(cfg, a, st, false)
 		// off already, observe only and tunnel only one after the other:
 		// the cut's list follows the mode all the same
-		if id := st.current(); id != "" && id != noNetwork {
+		if id != "" && id != noNetwork {
 			syncList(cfg, a, st, id, false)
 		}
 	}
@@ -395,19 +378,14 @@ func switchMode(cfg Config, a *api, st *state, from, to string, awg2Flipped bool
 	if awg2Flipped {
 		awg2 = awg2Moved()
 	}
-	n := closeRerouted(cfg, a, from, to, awg2)
+	n := closeRerouted(a, to, detectorMoves, awg2)
 	log.Printf("auto-switch: %s -> %s, %d open connections sent the new way", from, to, n)
 }
 
 // closeRerouted closes the open connections a change of mode moves: the core
-// routes a connection once, when it opens. Observe only sends everything
-// direct but what the always-tunnel list names, tunnel only everything
-// through the tunnels but what the always-direct list names; on sends back
-// what observe only took. awg2, when not nil, picks the connections the
-// second tunnel switched on or off moves. The endpoints, the tunnels'
-// inside and the local networks are routed by rules no mode touches, and
-// are left alone.
-func closeRerouted(cfg Config, a *api, from, to string, awg2 func(connection) bool) int {
+// routes a connection once, when it opens. Explicit routes and presets
+// apply in every mode. A simultaneous awg2 switch can also move connections.
+func closeRerouted(a *api, to string, detectorMoves, awg2 func(connection) bool) int {
 	conns, err := a.connections()
 	if err != nil {
 		log.Printf("cannot read connections: %v", err)
@@ -418,16 +396,18 @@ func closeRerouted(cfg Config, a *api, from, to string, awg2 func(connection) bo
 		if c.ID == "" || c.fromProbe() || c.Rule != "RuleSet" && c.Rule != "Match" && !c.inherited() {
 			continue
 		}
-		var moved bool
-		switch to {
-		case ModeObserve:
-			moved = !c.viaDirect() && !c.byList(paths.TunnelList)
-		case ModeTunnel:
-			moved = c.viaDirect() && !c.byList(paths.DirectList)
-		default:
-			moved = c.byProvider(ObserveProvider) || c.byProvider(ObserveSplitProvider)
+		moved := awg2 != nil && awg2(c)
+		if !moved && !c.fixedModeRoute() {
+			switch to {
+			case ModeObserve:
+				moved = !c.viaDirect() || c.inherited()
+			case ModeTunnel:
+				moved = c.viaDirect()
+			case ModeOn:
+				moved = c.byProvider(ObserveProvider) || c.byProvider(ObserveSplitProvider) ||
+					detectorMoves != nil && (c.viaTunnel("awg1") || c.viaTunnel("awg2")) && detectorMoves(c)
+			}
 		}
-		moved = moved || awg2 != nil && awg2(c)
 		if !moved {
 			continue
 		}
@@ -438,6 +418,11 @@ func closeRerouted(cfg Config, a *api, from, to string, awg2 func(connection) bo
 		n++
 	}
 	return n
+}
+
+func (c connection) fixedModeRoute() bool {
+	return c.byProvider(PresetsProvider) || c.byProvider(EnabledPresetsProvider) ||
+		c.Rule == "RuleSet" && slices.ContainsFunc(paths.UserLists, c.byList)
 }
 
 // byList: the connection was routed by one of a user list's rule-providers

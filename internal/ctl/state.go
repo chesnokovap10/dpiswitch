@@ -423,6 +423,16 @@ func (s *state) verifiedSplitNoQUIC(id string) []string {
 // without a name: an HTTP one keeps its address beside the sniffed Host, and
 // another name on a shared CDN node must not ride on this one's verdict.
 func (s *state) verifiedAddrs(id string) []string {
+	ports := s.verifiedAddrPorts(id)
+	out := make([]string, 0, len(ports))
+	for ip, ps := range ports {
+		out = append(out, addrRule(net.ParseIP(ip), ps))
+	}
+	sort.Strings(out)
+	return out
+}
+
+func (s *state) verifiedAddrPorts(id string) map[string]map[int]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now()
@@ -447,12 +457,7 @@ func (s *state) verifiedAddrs(id string) []string {
 			ports[ip.String()][ep.port] = true
 		}
 	}
-	out := make([]string, 0, len(ports))
-	for ip, ps := range ports {
-		out = append(out, addrRule(net.ParseIP(ip), ps))
-	}
-	sort.Strings(out)
-	return out
+	return ports
 }
 
 // onNode: the CLEAN verdicts an address rule for this node and TCP port
