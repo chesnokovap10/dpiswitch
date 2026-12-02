@@ -33,6 +33,7 @@ import (
 
 	"dpiswitch/internal/autostart"
 	"dpiswitch/internal/paths"
+	"dpiswitch/internal/tray"
 	"dpiswitch/internal/winexec"
 	"dpiswitch/internal/winsvc"
 )
@@ -75,7 +76,10 @@ func runRemove() {
 			keep = uint32(n)
 		}
 	}
-	closeTraysBut(keep)
+	if err := closeTraysBut(keep); err != nil {
+		msgBox(T("Remove the program"), T("The program was not removed:")+"\n\n"+err.Error(), 0x10)
+		os.Exit(1)
+	}
 	if winsvc.Installed() {
 		if err := winsvc.Uninstall(); err != nil {
 			msgBox(T("Remove the program"), T("The program was not removed:")+"\n\n"+err.Error(), 0x10)
@@ -137,17 +141,19 @@ func argValue(name string) string {
 
 // closeTraysBut ends the trays of this session, all but keep: the one that
 // asked waits for the removal and exits itself.
-func closeTraysBut(keep uint32) {
+func closeTraysBut(keep uint32) error {
+	self := windows.GetCurrentProcessId()
 	var sess uint32
-	windows.ProcessIdToSessionId(windows.GetCurrentProcessId(), &sess)
+	if err := windows.ProcessIdToSessionId(self, &sess); err != nil {
+		return err
+	}
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return
+		return err
 	}
 	defer windows.CloseHandle(snap)
 	var e windows.ProcessEntry32
 	e.Size = uint32(unsafe.Sizeof(e))
-	self := windows.GetCurrentProcessId()
 	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
 		if !strings.EqualFold(windows.UTF16ToString(e.ExeFile[:]), "dpiswitch.exe") ||
 			e.ProcessID == self || e.ProcessID == keep {
@@ -157,12 +163,35 @@ func closeTraysBut(keep uint32) {
 		if windows.ProcessIdToSessionId(e.ProcessID, &s) != nil || s != sess {
 			continue
 		}
-		h, err := windows.OpenProcess(windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, e.ProcessID)
-		if err != nil {
-			continue
+		if err := closeTrayProcess(e.ProcessID); err != nil {
+			return fmt.Errorf("closing tray process %d: %w", e.ProcessID, err)
 		}
-		windows.TerminateProcess(h, 0)
-		windows.WaitForSingleObject(h, 5000)
-		windows.CloseHandle(h)
 	}
+	if err != windows.ERROR_NO_MORE_FILES {
+		return err
+	}
+	return nil
+}
+
+func closeTrayProcess(pid uint32) error {
+	h, err := windows.OpenProcess(windows.SYNCHRONIZE, false, pid)
+	if err == windows.ERROR_INVALID_PARAMETER {
+		return nil // the process exited before it could be opened
+	}
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	requested, err := tray.RequestQuit(pid)
+	if err != nil || !requested {
+		return err
+	}
+	state, err := windows.WaitForSingleObject(h, 15000)
+	if err != nil {
+		return err
+	}
+	if state != windows.WAIT_OBJECT_0 {
+		return fmt.Errorf("the tray did not exit within 15 seconds")
+	}
+	return nil
 }

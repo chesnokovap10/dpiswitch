@@ -32,12 +32,13 @@ const (
 )
 
 const (
-	wmTrayIcon = 0x0400 + 1 // WM_APP+1
-	wmQuitReq  = 0x0400 + 2 // WM_APP+2: quit request
-	smCxSmIcon = 49         // SM_CXSMICON: small icon width at the current DPI
-	wmClose    = 0x0010
-	wmDestroy  = 0x0002
-	wmCommand  = 0x0111
+	windowClass = "dpiswitchTrayClass"
+	wmTrayIcon  = 0x0400 + 1 // WM_USER+1
+	wmQuitReq   = 0x0400 + 2 // WM_USER+2: quit request
+	smCxSmIcon  = 49         // SM_CXSMICON: small icon width at the current DPI
+	wmClose     = 0x0010
+	wmDestroy   = 0x0002
+	wmCommand   = 0x0111
 
 	wmRButtonUp    = 0x0205
 	wmLButtonDbl   = 0x0203
@@ -99,6 +100,8 @@ var (
 	pPostQuitMessage          = user32.NewProc("PostQuitMessage")
 	pDestroyWindow            = user32.NewProc("DestroyWindow")
 	pPostMessage              = user32.NewProc("PostMessageW")
+	pFindWindowEx             = user32.NewProc("FindWindowExW")
+	pGetWindowThreadProcessID = user32.NewProc("GetWindowThreadProcessId")
 	pCreatePopupMenu          = user32.NewProc("CreatePopupMenu")
 	pAppendMenu               = user32.NewProc("AppendMenuW")
 	pDestroyMenu              = user32.NewProc("DestroyMenu")
@@ -169,7 +172,7 @@ func New(tip string) (*Tray, error) {
 	}
 
 	inst, _, _ := pGetModuleHandle.Call(0)
-	t.classNm = windows.StringToUTF16Ptr("dpiswitchTrayClass")
+	t.classNm = windows.StringToUTF16Ptr(windowClass)
 	wc := wndClassEx{
 		size:      uint32(unsafe.Sizeof(wndClassEx{})),
 		wndProc:   syscall.NewCallback(t.wndProc),
@@ -432,6 +435,30 @@ func (t *Tray) Loop() {
 // opened the browser and exited without an icon.
 func (t *Tray) Quit() {
 	pPostMessage.Call(uintptr(t.hwnd), wmQuitReq, 0, 0)
+}
+
+// RequestQuit asks an existing tray to remove its icon and exit.
+func RequestQuit(pid uint32) (bool, error) {
+	class := windows.StringToUTF16Ptr(windowClass)
+	var hwnd uintptr
+	for {
+		hwnd, _, _ = pFindWindowEx.Call(0, hwnd, uintptr(unsafe.Pointer(class)), 0)
+		if hwnd == 0 {
+			return false, nil
+		}
+		var owner uint32
+		pGetWindowThreadProcessID.Call(hwnd, uintptr(unsafe.Pointer(&owner)))
+		if owner != pid {
+			continue
+		}
+		if r, _, err := pPostMessage.Call(hwnd, wmQuitReq, 0, 0); r == 0 {
+			if err == windows.ERROR_INVALID_WINDOW_HANDLE {
+				return false, nil // the tray window closed meanwhile
+			}
+			return false, err
+		}
+		return true, nil
+	}
 }
 
 // stationName: which window station the process is attached to.

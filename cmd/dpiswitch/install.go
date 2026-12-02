@@ -40,7 +40,10 @@ func runSetup(reinstall bool) {
 			report("DPI Switch", err)
 			return
 		}
-		closeTraysBut(uint32(keep))
+		if err := closeTraysBut(uint32(keep)); err != nil {
+			report("DPI Switch", err)
+			return
+		}
 	}
 	var err error
 	if reinstall {
@@ -238,9 +241,6 @@ func updateOffer() bool {
 	}
 	return true
 }
-
-// closeTrays ends every other tray of this session
-func closeTrays() { closeTraysBut(0) }
 
 func ptr(s string) *uint16 {
 	p, _ := syscall.UTF16PtrFromString(s)
