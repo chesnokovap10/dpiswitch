@@ -473,136 +473,44 @@ func (s *Supervisor) askRecheck() {
 	}
 }
 
-// keepHealthy catches the case all of this exists for:
-// TUN is up, the core is alive, but the peer is unreachable -- then all traffic
-// goes nowhere, and from the outside it looks like no internet at all.
-// It won't resolve itself until someone re-establishes the connection.
+// keepHealthy watches the local core API, independently of tunnel availability.
+// A remote peer being down is not evidence that the core needs a restart.
 func (s *Supervisor) keepHealthy(ctx context.Context) {
-	// read again at every look: read once, before the first core's config
-	// was written, it was none -- and every look a refusal, the core
-	// restarted every minute until the service was
-	var secret string
-
-	const (
-		// the core checks every 30 seconds; reading twice as often keeps
-		// this from lagging a check behind
-		period   = 15 * time.Second
-		failsMax = 3 // three in a row: a single failure is not worth reacting to
-	)
+	const period = 15 * time.Second
 	var fails int
-	var seen time.Time // the core's check the last verdict here came from
-	// let the core come up before judging its health
+	hc := newHealthChecker(apiAddr, "")
 	if !sleepCtx(ctx, 25*time.Second) {
 		return
 	}
 	for {
 		if !s.running.Load() {
-			if !sleepCtx(ctx, period) {
-				return
-			}
-			continue
-		}
-		// without a physical network there is nothing to check: the tunnel is
-		// legitimately dead, and a core restart would fix nothing
-		if !physicalNetwork() {
-			fails = 0
-			if !s.waitRecheck(ctx, period) {
-				return
-			}
-			continue
-		}
-
-		// The core's proxy groups check the tunnel every 30 seconds; their
-		// last result is read here instead of a check of its own -- 2,880
-		// requests a day through the tunnel. Each check counts once: a
-		// result read again says nothing new. One the core stopped renewing
-		// is a failure every time -- the core itself may be stuck.
-		// the first tunnel carries what no list names; with none, the second
-		// is all there is. With no tunnel there is nothing to go dead.
-		name := watched()
-		if name == "" {
-			fails = 0
-			if !s.waitRecheck(ctx, period) {
-				return
-			}
-			continue
-		}
-		if sec := ctl.SecretFromConfig(paths.Config()); sec != "" {
-			secret = sec // a config being replaced reads as none for a moment
-		}
-		c, err := ctl.LastTunnelCheck(apiAddr, secret, name)
-		news, ok, detail := readCheck(c, err, seen)
-		if !news {
-			if !s.waitRecheck(ctx, period) {
-				return
-			}
-			continue
-		}
-		seen = c.At
-		if ok {
-			if fails > 0 {
-				log.Printf("tunnel responding again (%s)", detail)
-			}
 			fails = 0
 		} else {
-			fails++
-			log.Printf("tunnel %s not responding (%s), in a row: %d", name, detail, fails)
-			if fails >= failsMax {
-				// another client with the same key is stealing the session on the server.
-				// restarting the core is pointless: it would just seesaw
-				if other, name := foreignTunnel(); other {
-					log.Printf("tunnel is dead, but a foreign tunnel adapter %q is up -- "+
-						"another client with the same key seems to be running. "+
-						"leaving the core alone to avoid an endless restart loop", name)
+			if sec := ctl.SecretFromConfig(paths.Config()); sec != "" {
+				hc.secret = sec
+			}
+			if err := hc.coreHealth(); err == nil {
+				if fails > 0 {
+					log.Println("core API responding again")
+				}
+				fails = 0
+			} else {
+				fails++
+				log.Printf("core API not responding (%s), in a row: %d", trim(err.Error()), fails)
+				if fails >= 3 {
+					log.Println("restarting the core: local API not responding")
+					s.restartCore()
 					fails = 0
-					if !s.waitRecheck(ctx, period) {
+					if !sleepCtx(ctx, 20*time.Second) {
 						return
 					}
-					continue
 				}
-				log.Println("restarting the core: tunnel dead while the network is up")
-				s.restartCore()
-				fails = 0
-				if !sleepCtx(ctx, 20*time.Second) {
-					return
-				}
-				continue
 			}
 		}
 		if !s.waitRecheck(ctx, period) {
 			return
 		}
 	}
-}
-
-// watched: the tunnel keepHealthy restarts the core for, "" for none; a var
-// for tests
-var watched = func() string { return watchedOf(awgconf.Tunnels(), ctl.LoadSettings(paths.Settings())) }
-
-// watchedOf: the first tunnel; with none, the second -- only while it is
-// switched on. Switched off, nothing goes through it: a server of its down,
-// the reason it was switched off, restarted the core every minute.
-func watchedOf(tunnels []string, set ctl.Settings) string {
-	if len(tunnels) == 0 || tunnels[0] == "awg2" && !set.Awg2Active() {
-		return ""
-	}
-	return tunnels[0]
-}
-
-// readCheck: whether a reading of the core's last tunnel check is news, and
-// what it says. The same check read again is not; one the core stopped
-// renewing, or an API that does not answer, is a failure every time.
-func readCheck(c ctl.TunnelCheck, err error, seen time.Time) (news, ok bool, detail string) {
-	switch {
-	case err != nil:
-		// the core itself is unreachable -- a separate problem, but cured the same way
-		return true, false, "core API not responding: " + trim(err.Error())
-	case c.Stale || c.At.IsZero():
-		return true, c.OK, c.Note
-	case c.At.Equal(seen):
-		return false, c.OK, c.Note
-	}
-	return true, c.OK, c.Note
 }
 
 // wait for either the period or a network change signal

@@ -300,3 +300,22 @@ func foreignTunnel() (bool, string) {
 	}
 	return foreignWG(ads)
 }
+
+// coreHealth uses a local endpoint that performs no tunnel or DNS requests.
+// Any HTTP response proves the API is alive, including an authentication error
+// while the generated config and its secret are being replaced.
+func (h *healthChecker) coreHealth() error {
+	req, err := http.NewRequest("GET", "http://"+h.apiAddr+"/version", nil)
+	if err != nil {
+		return err
+	}
+	if h.secret != "" {
+		req.Header.Set("Authorization", "Bearer "+h.secret)
+	}
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
