@@ -29,8 +29,9 @@ param(
     # association, and a direct outbound that cuts the ClientHello
     # (tls-split), cutting the name inside the registered domain's label,
     # and a decoy QUIC Initial ahead of the first one (quic-fake);
+    # independent UDP transport recovery for each WireGuard outbound;
     # see DPISWITCH.md there
-    [string]$Commit = "a5c0afe66703b24bea6f129b2ca5b9ae599c978e",
+    [string]$Commit = "559408ce565beef1628f6c0ea2371f352a00cc8a",
     [string]$Repo = "https://github.com/chesnokovap10/mihomo-dpiswitch.git",
     # Existing clean checkout at Commit; never reset it.
     [string]$SourcePath = ""
@@ -38,8 +39,6 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot | Split-Path
-$recoveryPatch = Join-Path $PSScriptRoot "awg-recovery.patch"
-$recoveryHash = (Get-FileHash $recoveryPatch -Algorithm SHA256).Hash.ToLower()
 $sourceID = $Commit
 $src = if ($SourcePath) { (Resolve-Path -LiteralPath $SourcePath).Path } else {
     Join-Path $env:TEMP "mihomo-src-$($Commit.Substring(0, 12))"
@@ -86,15 +85,8 @@ function Limit-Switch([string]$File, [string[]]$Keep) {
     if ($missing) { throw "$File`: no case for $($missing -join ', ')" }
     [IO.File]::WriteAllLines($path, $out)
 }
-git -C $src apply --check $recoveryPatch
-if ($LASTEXITCODE) { throw "AWG recovery patch does not apply" }
-git -C $src apply $recoveryPatch
-if ($LASTEXITCODE) { throw "AWG recovery patch failed" }
-# Record the expected changes before building.
 Limit-Switch "adapter\parser.go" @("wireguard", "direct")
 Limit-Switch "listener\parse.go" @("socks", "tun")
-$patchedDiff = git -C $src diff
-$patchedStatus = git -C $src status --porcelain
 
 $tags = "no_tailscale,no_zerotier,no_easytier,no_fake_tcp"
 New-Item -ItemType Directory -Force (Join-Path $root dist) | Out-Null
@@ -132,7 +124,7 @@ Write-Host ("done: {0} ({1:N1} MB, tags: {2})" -f $out, ((Get-Item $out).Length 
 # (TestCoreLockedDown). And what it answers to AAAA: a stand-in address with
 # IPv6 on, none with it off -- the adapter has no IPv6 then, and a real
 # address would be dialled past the core (TestCoreAAAA).
-Write-Host "checking the core: tunnel only never goes direct, the tables of the help, the lock-down, AAAA (~2 min)"
+Write-Host "checking the core: tunnel only never goes direct, the tables of the help, the lock-down, AAAA, independent transport recovery"
 $prev = $env:DPISWITCH_CORE
 Push-Location $root
 try {
@@ -146,11 +138,8 @@ try {
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 # Refuse to stamp a binary if its source changed during a long test run.
 $dirty = git -C $src status --porcelain
-if ($LASTEXITCODE -or ($dirty -join "`n") -ne ($patchedStatus -join "`n") -or ((git -C $src diff) -join "`n") -ne ($patchedDiff -join "`n") -or (git -C $src rev-parse HEAD) -ne $Commit) {
+if ($LASTEXITCODE -or $dirty -or (git -C $src rev-parse HEAD) -ne $Commit) {
     throw "the core source changed while building"
 }
-# Leave the pinned checkout reusable after a successful build.
-git -C $src apply -R $recoveryPatch
-if ($LASTEXITCODE) { throw "could not restore the pinned core checkout" }
-Set-Content -NoNewline -Encoding ascii $stamp "$sourceID $hash $recoveryHash"
+Set-Content -NoNewline -Encoding ascii $stamp "$sourceID $hash"
 Write-Host "stamped: $stamp"
