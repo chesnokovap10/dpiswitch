@@ -14,6 +14,7 @@ type adapter struct {
 	index  uint32 // the IPv4 interface index routes refer to
 	index6 uint32 // the IPv6 one
 	name   string // "Wi-Fi", "Meta"
+	suffix string // connection-specific DNS suffix; never overwrite a configured one
 	desc   string // the driver's description: "WireGuard Tunnel", "Meta Tunnel"
 	up     bool
 	ifType uint32 // IF_TYPE_*: 71 Wi-Fi, 6 cable; 0 not known
@@ -41,6 +42,7 @@ func adapters() ([]adapter, error) {
 				index:  a.IfIndex,
 				index6: a.Ipv6IfIndex,
 				name:   windows.UTF16PtrToString(a.FriendlyName),
+				suffix: windows.UTF16PtrToString(a.DnsSuffix),
 				desc:   windows.UTF16PtrToString(a.Description),
 				up:     a.OperStatus == windows.IfOperStatusUp,
 				ifType: a.IfType,

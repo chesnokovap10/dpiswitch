@@ -30,7 +30,12 @@ type nrptRule interface {
 
 type realNRPT struct{}
 
-func (realNRPT) Put() (bool, error)  { return nrpt.Put() }
+func (realNRPT) Put() (bool, error) {
+	if err := ensureLocalSuffix(); err != nil {
+		return false, err
+	}
+	return nrpt.Put()
+}
 func (realNRPT) Lift() (bool, error) { return nrpt.Lift() }
 func (realNRPT) Overridden() bool    { return nrpt.Overridden() }
 func (realNRPT) Effective(ctx context.Context) (bool, error) {

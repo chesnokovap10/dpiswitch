@@ -355,7 +355,10 @@ start is take out a rule left from before. Names only the router knows (<code>mi
 <code>*.lan</code>) do not resolve: they are asked of the tunnel's DNS. Short device names and <code>*.local</code> go from the core to the service's local resolver.
 It sends multicast queries (mDNS/LLMNR) through local interfaces, without another DNS query back into the tunnel;
 for a short name it also tries <code>name.local</code>. These answers are not saved in the week-long
-DNS cache. This also works with that cache off, without hosts entries or a device list. With NRPT rules of Group Policy in Windows (a computer in a domain), Windows
+DNS cache. This also works with that cache off, without hosts entries or a device list.
+With NRPT on, an empty DNS suffix on our own TUN adapter is set to <code>local</code>, so ordinary
+Windows applications also issue DNS queries for short names. Physical adapters, the global search
+list and existing suffixes are left unchanged. With NRPT rules of Group Policy in Windows (a computer in a domain), Windows
 reads those alone; the settings page says so, and the rule is not put in.</p>
 
 <h4 id="h-udpguard">UDP leak guard</h4>

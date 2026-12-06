@@ -60,7 +60,14 @@ type multicastQuestion struct {
 
 func multicastQuestions(name string) []multicastQuestion {
 	if strings.Contains(name, ".") {
-		return []multicastQuestion{{name, 5353}}
+		out := []multicastQuestion{{name, 5353}}
+		// A flat Windows name receives the TUN's .local search suffix.
+		// Retain LLMNR for devices that only publish their short name.
+		short := strings.TrimSuffix(strings.ToLower(name), ".local")
+		if short != strings.ToLower(name) && short != "" && !strings.Contains(short, ".") {
+			out = append(out, multicastQuestion{short, 5355})
+		}
+		return out
 	}
 	return []multicastQuestion{{name + ".local", 5353}, {name, 5355}}
 }

@@ -59,7 +59,7 @@ func TestMulticastScope(t *testing.T) {
 		t.Fatal(short)
 	}
 	qualified := multicastQuestions("fileserver.local")
-	if len(qualified) != 1 || qualified[0].name != "fileserver.local" || qualified[0].port != 5353 {
+	if len(qualified) != 2 || qualified[0].name != "fileserver.local" || qualified[0].port != 5353 || qualified[1].name != "fileserver" || qualified[1].port != 5355 {
 		t.Fatal(qualified)
 	}
 }
