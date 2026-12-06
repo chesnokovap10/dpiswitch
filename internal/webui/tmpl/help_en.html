@@ -352,8 +352,10 @@ switched off, and when the service is removed.</p>
 <p>The rule is kept in the registry and does not go by itself. Should the service die without taking it out,
 names stop resolving until Windows starts it again (in 30 seconds): the first thing the service does at its
 start is take out a rule left from before. Names only the router knows (<code>miwifi.com</code>,
-<code>*.lan</code>) do not resolve: they are asked of the tunnel's DNS. Local devices' names by NetBIOS and
-LLMNR work -- they are not DNS. With NRPT rules of Group Policy in Windows (a computer in a domain), Windows
+<code>*.lan</code>) do not resolve: they are asked of the tunnel's DNS. Short device names and <code>*.local</code> go from the core to the service's local resolver.
+It sends multicast queries (mDNS/LLMNR) through local interfaces, without another DNS query back into the tunnel;
+for a short name it also tries <code>name.local</code>. These answers are not saved in the week-long
+DNS cache. This also works with that cache off, without hosts entries or a device list. With NRPT rules of Group Policy in Windows (a computer in a domain), Windows
 reads those alone; the settings page says so, and the rule is not put in.</p>
 
 <h4 id="h-udpguard">UDP leak guard</h4>

@@ -21,6 +21,7 @@ import (
 
 	"dpiswitch/internal/ctl"
 	"dpiswitch/internal/dnscache"
+	"dpiswitch/internal/localdns"
 	"dpiswitch/internal/paths"
 	"dpiswitch/internal/probe"
 )
@@ -555,10 +556,13 @@ func render(c *Conf) (string, error) {
 	for _, d := range directDNS {
 		w("    - %s", yq(d))
 	}
-	w("  # local names go to the DNS the router hands out over DHCP: the remote")
-	w("  # resolver has never heard of them, and the router answers for itself")
+	w("  # Short names and .local use the service's multicast-only resolver:")
+	w("  # ordinary system DNS would loop back here under NRPT.")
+	w("  # Other local suffixes keep their DHCP/system DNS policy.")
 	w("  nameserver-policy:")
-	w("    %s:", yq(strings.Join(localPatterns(), ",")))
+	w("    %s:", yq("*,+.local"))
+	w("      - %s", yq("udp://"+localdns.Addr))
+	w("    %s:", yq(strings.Join(localUnicastPatterns(), ",")))
 	w("      - 'dhcp://system'")
 	w("      - 'system'")
 	w("  direct-nameserver:")
@@ -850,6 +854,7 @@ func render(c *Conf) (string, error) {
 	w("  - IP-CIDR6,fc00::/7,DIRECT,no-resolve")
 	w("  # the same networks by name. An IP rule with no-resolve never fires for")
 	w("  # a connection that carries a domain, and a request to the router does.")
+	w("  - DOMAIN-REGEX,^[^.]+$,DIRECT")
 	for _, s := range localSuffixes {
 		w("  - DOMAIN-SUFFIX,%s,DIRECT", s)
 	}
@@ -1002,11 +1007,24 @@ var (
 
 // localPatterns: what fake-ip and the DNS policy match on.
 func localPatterns() []string {
-	out := make([]string, 0, len(localSuffixes)+len(localExact))
+	out := make([]string, 0, 1+len(localSuffixes)+len(localExact))
+	out = append(out, "*") // one label only: not *.com or public FQDNs
 	for _, s := range localSuffixes {
 		out = append(out, "+."+s)
 	}
 	return append(out, localExact...)
+}
+
+// localUnicastPatterns excludes multicast names: asking "system" for these
+// while NRPT is active would reenter the core instead of reaching mDNS.
+func localUnicastPatterns() []string {
+	var out []string
+	for _, p := range localPatterns() {
+		if p != "*" && p != "+.local" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // writeInsideRules pins a tunnel's own ULA addressing to that tunnel. The

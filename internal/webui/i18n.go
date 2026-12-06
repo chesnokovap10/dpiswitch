@@ -449,6 +449,7 @@ var ru = map[string]string{
 	// the UDP leak guard
 	"UDP leak guard":             "Защита от утечки UDP",
 	"All DNS through the tunnel": "Весь DNS через туннель",
+	"Short device names and .local are resolved on the local network through mDNS/LLMNR, including with this option on.":                                                            "Короткие имена устройств и .local разрешаются в локальной сети через mDNS/LLMNR, в том числе при включённой опции.",
 	"While the core runs, Windows asks every name of the tunnel's DNS alone -- none goes to the Wi-Fi or Ethernet adapter's servers, the router's or the ISP's, around the tunnel.": "Пока ядро работает, Windows спрашивает каждое имя только у DNS туннеля: ни одно не уходит мимо туннеля к серверам адаптера Wi-Fi или Ethernet — роутера, провайдера.",
 	"Should the service die, names do not resolve until it starts again; names only the router knows do not resolve. Off by default.":                                               "Если служба погибнет, имена не разрешаются, пока она не запустится снова; имена, которые знает только роутер, не разрешаются. По умолчанию выключено.",
 	"The service is stopped: Windows asks names as usual.":                                                                                                                              "Служба остановлена: Windows спрашивает имена как обычно.",

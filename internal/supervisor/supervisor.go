@@ -20,6 +20,7 @@ import (
 	"dpiswitch/internal/core"
 	"dpiswitch/internal/ctl"
 	"dpiswitch/internal/dnscache"
+	"dpiswitch/internal/localdns"
 	"dpiswitch/internal/paths"
 	"dpiswitch/internal/probe"
 	"dpiswitch/internal/udpguard"
@@ -47,7 +48,8 @@ type Supervisor struct {
 	stopMu sync.Mutex
 	// dns: the program's DNS cache, answering the core for the direct path
 	// when the settings have it (see dnsCache)
-	dns *dnscache.Server
+	dns      *dnscache.Server
+	localDNS *localdns.Server // always on: local names must work with NRPT and without the cache
 	// guard: the UDP guard's filters, kept by holdGuard while a core runs (see
 	// guard.go); guardStop and guardDone are the run of that for the core now
 	guard     udpGuard
@@ -102,6 +104,8 @@ func (s *Supervisor) Run(ctx context.Context, apply bool) {
 	// into the data directory goes
 	core.RemoveLegacy()
 
+	s.localDNS = localdns.New()
+	defer s.localDNS.Close()
 	s.dns = dnscache.New(paths.DNSCache(), paths.DNSCacheStats())
 	s.dns.SetNetwork(ctl.SavedNetwork(paths.State()))
 	defer s.dns.Close()
@@ -210,6 +214,14 @@ func corePause(planned bool, ran, backoff time.Duration) (wait, next time.Durati
 }
 
 func (s *Supervisor) runCore(ctx context.Context) error {
+	// Start before generating the policy or applying NRPT. Retry on the next
+	// core start if the listener could not bind; never silently send local
+	// names to public resolvers as a fallback.
+	if s.localDNS != nil {
+		if err := s.localDNS.Start(); err != nil {
+			return fmt.Errorf("local DNS: %w", err)
+		}
+	}
 	logf, err := openRotating(paths.MihomoLog(), 8<<20)
 	if err != nil {
 		return fmt.Errorf("core log: %w", err)
