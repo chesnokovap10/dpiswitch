@@ -62,8 +62,8 @@ if (-not $NoEmbed) {
     $pin = $m.Matches[0].Groups[1].Value
     $stamped = $false
     if ((Test-Path dist\mihomo.exe) -and (Test-Path dist\mihomo.commit)) {
-        $c, $h = (Get-Content dist\mihomo.commit -Raw).Trim() -split ' '
-        $stamped = $c -eq $pin -and $h -eq (Get-FileHash dist\mihomo.exe -Algorithm SHA256).Hash.ToLower()
+        $c, $h, $patchHash = (Get-Content dist\mihomo.commit -Raw).Trim() -split ' '
+        $stamped = $patchHash -eq (Get-FileHash tools\awg-recovery.patch -Algorithm SHA256).Hash.ToLower() -and $c -eq $pin -and $h -eq (Get-FileHash dist\mihomo.exe -Algorithm SHA256).Hash.ToLower()
     }
     if (-not $stamped) {
         Write-Host "dist\mihomo.exe is not stamped as $pin`: building the core"

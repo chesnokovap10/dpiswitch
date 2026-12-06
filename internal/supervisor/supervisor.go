@@ -312,6 +312,7 @@ func (s *Supervisor) runCore(ctx context.Context) error {
 	coreCtx, coreDone := context.WithCancel(ctx)
 	defer coreDone()
 	go s.checkIPv6(coreCtx)
+	go recoverTunnels(coreCtx, newHealthChecker(apiAddr, ctl.SecretFromConfig(paths.Config())), awgconf.Tunnels())
 	go warmTunnels(coreCtx, newHealthChecker(apiAddr, ctl.SecretFromConfig(paths.Config())), awgconf.Tunnels())
 	// the UDP guard, when the settings have it, once the adapter is up; taken
 	// out when this core ends or is stopped (see stopCore)

@@ -38,6 +38,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot | Split-Path
+$recoveryPatch = Join-Path $PSScriptRoot "awg-recovery.patch"
+$recoveryHash = (Get-FileHash $recoveryPatch -Algorithm SHA256).Hash.ToLower()
 $sourceID = $Commit
 $src = if ($SourcePath) { (Resolve-Path -LiteralPath $SourcePath).Path } else {
     Join-Path $env:TEMP "mihomo-src-$($Commit.Substring(0, 12))"
@@ -84,8 +86,15 @@ function Limit-Switch([string]$File, [string[]]$Keep) {
     if ($missing) { throw "$File`: no case for $($missing -join ', ')" }
     [IO.File]::WriteAllLines($path, $out)
 }
+git -C $src apply --check $recoveryPatch
+if ($LASTEXITCODE) { throw "AWG recovery patch does not apply" }
+git -C $src apply $recoveryPatch
+if ($LASTEXITCODE) { throw "AWG recovery patch failed" }
+# Record the expected changes before building.
 Limit-Switch "adapter\parser.go" @("wireguard", "direct")
 Limit-Switch "listener\parse.go" @("socks", "tun")
+$patchedDiff = git -C $src diff
+$patchedStatus = git -C $src status --porcelain
 
 $tags = "no_tailscale,no_zerotier,no_easytier,no_fake_tcp"
 New-Item -ItemType Directory -Force (Join-Path $root dist) | Out-Null
@@ -98,6 +107,8 @@ Push-Location $src
 $cgo = $env:CGO_ENABLED
 try {
     $env:CGO_ENABLED = "0"
+    go test -mod=vendor -tags $tags github.com/metacubex/sing-wireguard
+    if ($LASTEXITCODE) { throw "UDP transport recovery tests failed" }
     go test -mod=vendor -tags $tags ./component/resolver/... ./component/hostpolicy ./adapter/outbound ./component/sniffer ./dns ./tunnel ./tunnel/statistic ./hub/route
     if ($LASTEXITCODE) { throw "the core hosts policy tests failed" }
     go test -mod=vendor -tags $tags -run TestSystemHostsDirectOnlyConfig ./config
@@ -126,7 +137,7 @@ $prev = $env:DPISWITCH_CORE
 Push-Location $root
 try {
     $env:DPISWITCH_CORE = $out
-    go test -tags routing -timeout 20m -run 'TestCoreFailClosed|TestCoreTables|TestCoreLockedDown|TestCoreAAAA' -count=1 ./internal/awgconf
+    go test -tags routing -timeout 20m -run 'TestCoreFailClosed|TestCoreTables|TestCoreLockedDown|TestCoreAAAA|TestCoreTransportRecovery' -count=1 ./internal/awgconf
     if ($LASTEXITCODE) { throw "the new core does not route as the help's tables say, is not locked down, or answers AAAA otherwise: do not ship it" }
 } finally {
     $env:DPISWITCH_CORE = $prev
@@ -135,8 +146,11 @@ try {
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
 # Refuse to stamp a binary if its source changed during a long test run.
 $dirty = git -C $src status --porcelain
-if ($LASTEXITCODE -or $dirty -or (git -C $src rev-parse HEAD) -ne $Commit) {
+if ($LASTEXITCODE -or ($dirty -join "`n") -ne ($patchedStatus -join "`n") -or ((git -C $src diff) -join "`n") -ne ($patchedDiff -join "`n") -or (git -C $src rev-parse HEAD) -ne $Commit) {
     throw "the core source changed while building"
 }
-Set-Content -NoNewline -Encoding ascii $stamp "$sourceID $hash"
+# Leave the pinned checkout reusable after a successful build.
+git -C $src apply -R $recoveryPatch
+if ($LASTEXITCODE) { throw "could not restore the pinned core checkout" }
+Set-Content -NoNewline -Encoding ascii $stamp "$sourceID $hash $recoveryHash"
 Write-Host "stamped: $stamp"
