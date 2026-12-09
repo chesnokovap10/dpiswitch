@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -546,6 +547,8 @@ func (c *simCore) fits(r []string, host string) bool {
 		return true
 	case "DOMAIN":
 		return host == r[1]
+	case "DOMAIN-REGEX":
+		return regexp.MustCompile(r[1]).MatchString(host)
 	case "DOMAIN-SUFFIX":
 		return host == r[1] || strings.HasSuffix(host, "."+r[1])
 	case "IP-CIDR", "IP-CIDR6":
@@ -572,6 +575,10 @@ func (c *simCore) fits(r []string, host string) bool {
 	case "PROCESS-NAME", "PROCESS-PATH", "NETWORK":
 		return false
 	case "AND":
+		// Private-address overrides cannot match the domain-only fixtures.
+		if strings.HasPrefix(strings.Join(r, ","), "AND,((IP-CIDR") {
+			return false
+		}
 		// the one AND written refuses QUIC to the cut's names: a TCP
 		// connection never fits it
 		if strings.HasPrefix(strings.Join(r, ","), "AND,((NETWORK,UDP),") {

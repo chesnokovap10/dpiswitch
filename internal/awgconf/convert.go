@@ -835,6 +835,30 @@ func render(c *Conf) (string, error) {
 	w("  - RULE-SET,force-block,REJECT")
 	w("  - RULE-SET,force-block-ip,REJECT,no-resolve")
 	w("")
+	// An explicitly listed private destination may live behind a VPN rather
+	// than on this LAN. Only IP entries override the LAN bypass; process and
+	// domain rules keep their existing priority. Both tests avoid DNS lookup.
+	tunnelRoutes := []struct{ file, group string }{
+		{paths.Tunnel1List, ctl.RouteAwg1Group},
+		{paths.Tunnel2List, ctl.RouteAwg2Group},
+		{paths.TunnelList, ctl.Route12Group},
+		{paths.Tunnel21List, ctl.Route21Group},
+		{paths.Tunnel12DirectList, ctl.Route12DirectGroup},
+		{paths.Awg2List, ctl.Route21DirectGroup},
+	}
+	w("  # Explicit private IP routes precede the default LAN bypass.")
+	for _, route := range tunnelRoutes {
+		provider := strings.TrimSuffix(route.file, ".txt")
+		for _, network := range []struct{ kind, cidr string }{
+			{"IP-CIDR", "10.0.0.0/8"},
+			{"IP-CIDR", "172.16.0.0/12"},
+			{"IP-CIDR", "192.168.0.0/16"},
+			{"IP-CIDR6", "fc00::/7"},
+		} {
+			w("  - AND,((%s,%s,no-resolve),(RULE-SET,%s-ip,no-resolve)),%s", network.kind, network.cidr, provider, route.group)
+		}
+	}
+	w("")
 	w("  # 4. local networks -- the LAN, the router, printers, network shares.")
 	w("  # Nothing here is reachable from the other end of a tunnel anyway.")
 	w("  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve")
@@ -872,14 +896,7 @@ func render(c *Conf) (string, error) {
 	w("")
 	w("  # 5. the common Always via list, one route per row. Every route stands")
 	w("  #    above Always direct, presets and detector decisions.")
-	for _, route := range []struct{ file, group string }{
-		{paths.Tunnel1List, ctl.RouteAwg1Group},
-		{paths.Tunnel2List, ctl.RouteAwg2Group},
-		{paths.TunnelList, ctl.Route12Group},
-		{paths.Tunnel21List, ctl.Route21Group},
-		{paths.Tunnel12DirectList, ctl.Route12DirectGroup},
-		{paths.Awg2List, ctl.Route21DirectGroup},
-	} {
+	for _, route := range tunnelRoutes {
 		provider := strings.TrimSuffix(route.file, ".txt")
 		w("  - RULE-SET,%s-apps,%s", provider, route.group)
 		w("  - RULE-SET,%s,%s", provider, route.group)

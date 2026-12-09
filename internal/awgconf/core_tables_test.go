@@ -222,8 +222,8 @@ func coreCells(t *testing.T, core, peer, mode string, r row, alive map[string]bo
 // from the core's log -- the chain when the dial went through, the proxy or
 // group the rule names when it failed
 var (
-	usingRe = regexp.MustCompile(`--> (\S+) match (\S+) using ([^\s"]+)`)
-	dialRe  = regexp.MustCompile(`dial (\S+) \(match ([^)]*)\) \S+ --> (\S+) error`)
+	usingRe = regexp.MustCompile(`--> (\S+) match (.+?) using ([^\s"]+)`)
+	dialRe  = regexp.MustCompile(`dial (\S+) \(match (.*?)\) \S+ --> (\S+) error`)
 )
 
 func routedBy(t *testing.T, log *coreLog, host string) (rule, target string) {
