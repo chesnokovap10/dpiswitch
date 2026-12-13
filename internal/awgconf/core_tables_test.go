@@ -130,12 +130,7 @@ func coreCells(t *testing.T, core, peer, mode string, r row, alive map[string]bo
 		t.Fatal(err)
 	}
 	out, healthURL := localCoreHealth(t, out)
-	// Resolve test-only names without public DNS. TEST-NET stays outside local
-	// routing exceptions; the peer accepts it and a dead/direct dial is logged.
-	out += "\nhosts:\n"
-	for _, host := range []string{hostUnnamed, hostClean, hostPreset, hostAwg2, hostTunnel, hostDirect, hostBlock, hostSplit} {
-		out += fmt.Sprintf("  '%s': 192.0.2.19\n", host)
-	}
+	out = withRouteTestHosts(out)
 
 	// the health check quick to find a tunnel dead
 	if len(tunnels) > 0 && !strings.Contains(out, "    timeout: 15000\n") {
@@ -216,6 +211,16 @@ func coreCells(t *testing.T, core, peer, mode string, r row, alive map[string]bo
 		}
 	}
 	return len(cells)
+}
+
+func withRouteTestHosts(out string) string {
+	// Resolve test-only names without public DNS. TEST-NET stays outside local
+	// routing exceptions; the peer accepts it and a dead/direct dial is logged.
+	out += "\nhosts:\n"
+	for _, host := range []string{hostUnnamed, hostClean, hostPreset, hostAwg2, hostTunnel, hostDirect, hostBlock, hostSplit} {
+		out += fmt.Sprintf("  '%s': 192.0.2.19\n", host)
+	}
+	return out
 }
 
 // routedBy: the rule that took the connection to host and where it sent it,

@@ -84,6 +84,7 @@ func TestCoreSecondSwitch(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, healthURL := localCoreHealth(t, out)
+		out = withRouteTestHosts(out)
 		out = strings.ReplaceAll(out, "    timeout: 15000\n", "    timeout: 3000\n")
 		socks, api := freePort(t), freePort(t)
 		ls := fmt.Sprintf("listeners:\n  - name: in-rules\n    type: socks\n    listen: 127.0.0.1\n    port: %d\n", socks)
@@ -142,13 +143,22 @@ func TestCoreSecondSwitch(t *testing.T) {
 		other := map[string]string{"awg1": "awg2", "awg2": "awg1"}[want]
 		taps[want].reset()
 		taps[other].reset()
-		got := s.bytes.Load()
-		deadline := time.Now().Add(5 * time.Second)
-		for s.bytes.Load() < got+1<<20 {
-			if time.Now().After(deadline) || s.ended() {
-				t.Fatalf("the stream does not flow: %d bytes, ended %v", s.bytes.Load()-got, s.ended())
-			}
+		// Check sustained progress, not the throughput of the build machine.
+		// A stalled stream still fails after five seconds even under load.
+		start := s.bytes.Load()
+		last := start
+		deadline := time.Now().Add(20 * time.Second)
+		idle := time.Now().Add(5 * time.Second)
+		for last-start < 1<<20 {
 			time.Sleep(20 * time.Millisecond)
+			now, got := time.Now(), s.bytes.Load()
+			if got > last {
+				last, idle = got, now.Add(5*time.Second)
+			}
+			if s.ended() || now.After(idle) || now.After(deadline) {
+				t.Fatalf("stream via %s: %d bytes, ended %v, packets %s=%d %s=%d", want, got-start, s.ended(),
+					want, taps[want].pkts.Load(), other, taps[other].pkts.Load())
+			}
 		}
 		// the acknowledgements of a megabyte, against the other's keepalives
 		if w, o := taps[want].pkts.Load(), taps[other].pkts.Load(); w < 50 || o > w/10 {
@@ -175,17 +185,7 @@ func TestCoreSecondSwitch(t *testing.T) {
 	s1.close()
 	began := time.Now()
 	s2 := openZeros(t, a.socks, stream)
-	through2 := func() {
-		got := s2.bytes.Load()
-		deadline := time.Now().Add(5 * time.Second)
-		for s2.bytes.Load() < got+1<<20 {
-			if time.Now().After(deadline) || s2.ended() {
-				t.Fatalf("switched off: the stream does not flow through awg1")
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
-	}
-	through2()
+	through(s2, "awg1")
 	t.Logf("switched off: the stream flows through awg1 %d ms after the switch", time.Since(began).Milliseconds())
 	for _, h := range []string{hostPreset, hostAwg2, hostUnnamed} {
 		if got := route(a, h); got != "awg1" {
@@ -269,6 +269,12 @@ func newUDPTap(t *testing.T, target int) *udpTap {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { in.Close(); out.Close() })
+	// Absorb loopback bursts while the forwarding goroutines are descheduled.
+	for _, socket := range []*net.UDPConn{in, out} {
+		if err := socket.SetReadBuffer(1 << 20); err != nil {
+			t.Fatal(err)
+		}
+	}
 	u := &udpTap{port: in.LocalAddr().(*net.UDPAddr).Port}
 	// the core's socket, as last heard from: a core started anew has another
 	var client atomic.Pointer[net.UDPAddr]
