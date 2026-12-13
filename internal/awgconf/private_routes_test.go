@@ -46,7 +46,7 @@ func TestCorePrivateIPRoutes(t *testing.T) {
 	ctrl, log := startCore(t, core, coreSafe(t, out, ls, api, freePort(t)), api)
 	check := func(host, want string) {
 		t.Helper()
-		socksDialHost(socks, host, 80)
+		socksDialHost(t, socks, host, 80)
 		rule, target := routedBy(t, log, host)
 		got, chain := ctrl.resolve(target)
 		if got != want {

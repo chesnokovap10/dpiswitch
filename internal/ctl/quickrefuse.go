@@ -107,10 +107,19 @@ func quickCheck(cfg Config, a *api, st *state, netID, dom string, direct, split,
 	if !dead {
 		return
 	}
+	listMu.Lock()
+	if cfg.stale() || st.current() != netID {
+		listMu.Unlock()
+		return
+	}
 	st.quickRefuse(netID, dom, time.Now().Add(quickTerm))
+	listMu.Unlock()
 	log.Printf("  %s refused at once: node %s answers neither direct nor with the ClientHello cut, the tunnel does (%s); its check decides",
 		dom, ip, time.Since(t0).Round(100*time.Millisecond))
 	syncList(cfg, a, st, netID, false)
+	if cfg.stale() || st.current() != netID {
+		return
+	}
 	if n := closeHost(a, dom); n > 0 {
 		log.Printf("  closed %d connections to %s going direct", n, dom)
 	}

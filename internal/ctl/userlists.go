@@ -14,6 +14,22 @@ import (
 	"dpiswitch/internal/presets"
 )
 
+// ClearDetectorLists discards derived rules, never the saved verdicts.
+// A cold start must identify the network before lending any direct route.
+func ClearDetectorLists() error {
+	listMu.Lock()
+	defer listMu.Unlock()
+	for _, path := range []string{
+		paths.Verified(), paths.VerifiedAddr(), paths.VerifiedSplit(), paths.VerifiedSplitNoQUIC(), paths.VerifiedSplitNoTCP(),
+		paths.Inherit(), paths.InheritIP(), paths.Hold(), paths.Refuse(), paths.FamilyDirect(), paths.FamilyTunnel(),
+	} {
+		if err := paths.ReplaceFile(path, []byte("# waiting for controller\n")); err != nil {
+			return fmt.Errorf("reset detector list %s: %w", path, err)
+		}
+	}
+	return nil
+}
+
 // The user edits the lists in paths.UserDir; the core reads the service's
 // copies in the data directory, three to a list (see entries.go).
 // SyncUserFiles brings the copies up to date and writes the presets the

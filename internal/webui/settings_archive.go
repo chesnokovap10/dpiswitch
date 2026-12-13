@@ -96,7 +96,9 @@ func settingsArchiveBody() ([]byte, error) {
 }
 
 func (s *Server) handleSettingsArchive(w http.ResponseWriter, r *http.Request) {
+	s.listMu.Lock()
 	body, err := settingsArchiveBody()
+	s.listMu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -232,6 +234,8 @@ func restoreSettingsArchive(snaps []fileSnapshot, oldCatalog presets.Catalog) er
 }
 
 func (s *Server) applySettingsArchive(plan settingsArchivePlan) (appliedImport, error) {
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
 	oldCatalog := presets.LoadCatalog()
 	result := appliedImport{oldLists: map[string][]string{}, oldRoutes: map[string][]string{}, oldCategories: oldCatalog.Categories, oldPresets: oldCatalog.Presets, oldSettings: loadSettings(), newCategories: plan.transfer.categories, newPresets: plan.transfer.presets, newSettings: plan.settings}
 	if err := paths.UserReady(); err != nil {
@@ -265,8 +269,6 @@ func (s *Server) applySettingsArchive(plan settingsArchivePlan) (appliedImport, 
 		}
 		return result, err
 	}
-	s.listMu.Lock()
-	defer s.listMu.Unlock()
 	for _, kind := range routingParts {
 		if kind == "routes" {
 			for _, spec := range routeSpecs {

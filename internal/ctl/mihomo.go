@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dpiswitch/internal/paths"
 	"dpiswitch/internal/probe"
 )
 
@@ -379,9 +380,13 @@ func (c connection) pinned() bool {
 	if c.Rule != "RuleSet" {
 		return false
 	}
-	switch c.RulePayload {
-	case PresetsProvider, "awg2-hosts", "awg2-hosts-ip", "force-tunnel", "force-tunnel-ip", "force-block", "force-block-ip":
+	if c.RulePayload == PresetsProvider || c.RulePayload == EnabledPresetsProvider {
 		return true
+	}
+	for _, list := range paths.UserLists {
+		if list != paths.DirectList && (c.RulePayload == providerOf(list) || c.RulePayload == providerOf(paths.IPList(list))) {
+			return true
+		}
 	}
 	return false
 }

@@ -224,6 +224,25 @@ func startCore(t *testing.T, core, cfg string, api int) (*coreAPI, *coreLog) {
 	if !ctrl.wait(15 * time.Second) {
 		t.Fatal("the core did not come up")
 	}
+	// The REST endpoint starts before the inbound listeners. Wait for
+	// their sockets too, otherwise a first dial can get connection refused.
+	_, listeners, _ := strings.Cut(cfg, "\nlisteners:")
+	listeners, _, _ = strings.Cut(listeners, "\ntun:")
+	for _, m := range regexp.MustCompile(`(?m)^    port: ([0-9]+)$`).FindAllStringSubmatch(listeners, -1) {
+		addr := "127.0.0.1:" + m[1]
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			c, err := net.DialTimeout("tcp", addr, 300*time.Millisecond)
+			if err == nil {
+				c.Close()
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("listener %s not ready: %v", addr, err)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 	return ctrl, log
 }
 
@@ -400,7 +419,9 @@ func (a *coreAPI) put(path string, v any) error {
 func (a *coreAPI) wait(d time.Duration) bool {
 	for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		var v map[string]any
-		if a.get("/version", &v) == nil {
+		// The API can respond while the route table is still being installed.
+		var table struct{ Rules []json.RawMessage }
+		if a.get("/version", &v) == nil && a.get("/rules", &table) == nil && len(table.Rules) > 0 {
 			return true
 		}
 	}

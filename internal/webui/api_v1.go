@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -107,10 +108,54 @@ type apiSettingsPatch struct {
 	Settings map[string]json.RawMessage `json:"settings"`
 }
 
+// Build the document from the version held under ctl.UpdateSettings.
+func (req apiSettingsPatch) merge(old ctl.Settings, patch bool) (ctl.Settings, error) {
+	base := map[string]json.RawMessage{}
+	defaults, _ := json.Marshal(ctl.DefaultSettings())
+	var allowed map[string]json.RawMessage
+	if err := json.Unmarshal(defaults, &allowed); err != nil {
+		return old, err
+	}
+	if patch {
+		b, err := json.Marshal(old)
+		if err != nil {
+			return old, err
+		}
+		if err = json.Unmarshal(b, &base); err != nil {
+			return old, err
+		}
+	}
+	for k, v := range req.Settings {
+		if _, ok := allowed[k]; !ok {
+			return old, fmt.Errorf("unknown setting %s", k)
+		}
+		if string(v) == "null" {
+			return old, fmt.Errorf("null setting %s", k)
+		}
+		base[k] = v
+	}
+	// Enabling one exclusive mode by itself replaces the previous mode.
+	auto := string(req.Settings["auto_switch"]) == "true"
+	tunnel := string(req.Settings["tunnel_only"]) == "true"
+	switch {
+	case auto && tunnel:
+		return old, errors.New("auto_switch and tunnel_only cannot both be enabled")
+	case auto:
+		base["tunnel_only"] = json.RawMessage("false")
+	case tunnel:
+		base["auto_switch"] = json.RawMessage("false")
+	}
+	b, err := json.Marshal(base)
+	if err != nil {
+		return old, err
+	}
+	return ctl.DecodeSettings(b)
+}
+
 func (s *Server) apiV1Settings(w http.ResponseWriter, r *http.Request) {
-	old := loadSettings()
-	revision := apiRevision(old)
 	if r.Method == http.MethodGet {
+		old := loadSettings()
+		revision := apiRevision(old)
 		apiETag(w, revision)
 		writeJSON(w, apiSettingsDocument{revision, old})
 		return
@@ -119,48 +164,43 @@ func (s *Server) apiV1Settings(w http.ResponseWriter, r *http.Request) {
 		apiV1Fail(w, http.StatusMethodNotAllowed, "GET, PATCH or PUT required")
 		return
 	}
-	if !apiMatch(r, revision) {
-		apiV1Fail(w, http.StatusPreconditionFailed, "settings changed; fetch them again")
-		return
-	}
 	var req apiSettingsPatch
 	if !apiDecode(w, r, &req) {
 		return
 	}
-	if req.Revision != "" && req.Revision != revision {
-		apiV1Fail(w, http.StatusConflict, "settings changed; fetch them again")
+	if req.Settings == nil {
+		apiV1Fail(w, http.StatusBadRequest, "settings object required")
 		return
 	}
-	base := map[string]json.RawMessage{}
-	if r.Method == http.MethodPatch {
-		b, _ := json.Marshal(old)
-		_ = json.Unmarshal(b, &base)
-	}
-	allowed := map[string]bool{}
-	b, _ := json.Marshal(ctl.DefaultSettings())
-	var defaults map[string]json.RawMessage
-	_ = json.Unmarshal(b, &defaults)
-	for k := range defaults {
-		allowed[k] = true
-	}
-	for k, v := range req.Settings {
-		if !allowed[k] {
-			apiV1Fail(w, http.StatusBadRequest, "unknown setting "+k)
-			return
-		}
-		base[k] = v
-	}
-	b, _ = json.Marshal(base)
-	next, err := ctl.DecodeSettings(b)
-	if err != nil {
-		apiV1Fail(w, http.StatusBadRequest, err)
-		return
-	}
-	if err := paths.UserReady(); err == nil {
-		err = ctl.SaveSettings(paths.Settings(), next)
-	}
-	if err != nil {
+	if err := paths.UserReady(); err != nil {
 		apiV1Fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	var old ctl.Settings
+	status := http.StatusInternalServerError
+	s.listMu.Lock() // also serialize with a settings archive and its rollback
+	next, err := ctl.UpdateSettings(paths.Settings(), func(current *ctl.Settings) error {
+		old = *current
+		rev := apiRevision(old)
+		if !apiMatch(r, rev) {
+			status = http.StatusPreconditionFailed
+			return errors.New("settings changed; fetch them again")
+		}
+		if req.Revision != "" && req.Revision != rev {
+			status = http.StatusConflict
+			return errors.New("settings changed; fetch them again")
+		}
+		updated, err := req.merge(old, r.Method == http.MethodPatch)
+		if err != nil {
+			status = http.StatusBadRequest
+			return err
+		}
+		*current = updated
+		return nil
+	})
+	s.listMu.Unlock()
+	if err != nil {
+		apiV1Fail(w, status, err)
 		return
 	}
 	secret := ctl.SecretFromConfig(paths.Config())
@@ -172,7 +212,7 @@ func (s *Server) apiV1Settings(w http.ResponseWriter, r *http.Request) {
 		ps := presets.Load()
 		_, _ = closePresetImport(appliedImport{oldPresets: ps, newPresets: ps, oldSettings: old, newSettings: next})
 	}
-	revision = apiRevision(next)
+	revision := apiRevision(next)
 	apiETag(w, revision)
 	writeJSON(w, apiSettingsDocument{revision, next})
 }
@@ -189,7 +229,7 @@ type apiRoutesDocument struct {
 }
 
 func currentAPIRoutes() []apiRouteRule {
-	var out []apiRouteRule
+	out := []apiRouteRule{}
 	for _, spec := range ruleSpecs {
 		for _, entry := range readEntries(spec.List) {
 			out = append(out, apiRouteRule{entry, spec.ID})
@@ -199,9 +239,11 @@ func currentAPIRoutes() []apiRouteRule {
 }
 
 func (s *Server) apiV1Routes(w http.ResponseWriter, r *http.Request) {
-	current := currentAPIRoutes()
-	revision := apiRevision(current)
 	if r.Method == http.MethodGet {
+		s.listMu.Lock()
+		current := currentAPIRoutes()
+		s.listMu.Unlock()
+		revision := apiRevision(current)
 		apiETag(w, revision)
 		writeJSON(w, apiRoutesDocument{Revision: revision, Rules: current})
 		return
@@ -210,16 +252,8 @@ func (s *Server) apiV1Routes(w http.ResponseWriter, r *http.Request) {
 		apiV1Fail(w, http.StatusMethodNotAllowed, "GET or PUT required")
 		return
 	}
-	if !apiMatch(r, revision) {
-		apiV1Fail(w, http.StatusPreconditionFailed, "routes changed; fetch them again")
-		return
-	}
 	var req apiRoutesDocument
 	if !apiDecode(w, r, &req) {
-		return
-	}
-	if req.Revision != "" && req.Revision != revision {
-		apiV1Fail(w, http.StatusConflict, "routes changed; fetch them again")
 		return
 	}
 	valid := map[string]string{}
@@ -247,12 +281,31 @@ func (s *Server) apiV1Routes(w http.ResponseWriter, r *http.Request) {
 		seen[key] = true
 		byFile[file] = append(byFile[file], entry)
 	}
-	moved, err, closeErr := s.saveRouteEntries(byFile)
+	// Revision check, write and response snapshot share the editor lock.
+	s.listMu.Lock()
+	revision := apiRevision(currentAPIRoutes())
+	switch {
+	case !apiMatch(r, revision):
+		s.listMu.Unlock()
+		apiV1Fail(w, http.StatusPreconditionFailed, "routes changed; fetch them again")
+		return
+	case req.Revision != "" && req.Revision != revision:
+		s.listMu.Unlock()
+		apiV1Fail(w, http.StatusConflict, "routes changed; fetch them again")
+		return
+	case req.Rules == nil:
+		s.listMu.Unlock()
+		apiV1Fail(w, http.StatusBadRequest, "rules array required")
+		return
+	}
+	old, err := commitRouteEntries(byFile)
+	next := currentAPIRoutes()
+	s.listMu.Unlock()
 	if err != nil {
 		apiV1Fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	next := currentAPIRoutes()
+	moved, closeErr := closeRouteEntriesChange(ruleSpecs, old, byFile)
 	out := apiRoutesDocument{Revision: apiRevision(next), Rules: next, Moved: moved}
 	if closeErr != nil {
 		out.Warning = closeErr.Error()

@@ -28,10 +28,11 @@ import (
 )
 
 type Supervisor struct {
-	mu      sync.Mutex
-	cmd     *exec.Cmd
-	done    chan struct{} // closed when the core has exited
-	running atomic.Bool
+	mu                sync.Mutex
+	cmd               *exec.Cmd
+	done              chan struct{} // closed when the core has exited
+	running           atomic.Bool
+	controllerStarted atomic.Bool
 	// planned: the core was stopped by restartCore, to come back at once --
 	// not a crash, see corePause
 	planned atomic.Bool
@@ -82,8 +83,6 @@ func (s *Supervisor) Run(ctx context.Context, apply bool) {
 	if _, err := os.Stat(paths.SourceConf()); err != nil {
 		log.Println("no first tunnel's config: the core runs without it -- load a .conf in the UI")
 	}
-	awgconf.EnsureLists()
-	ctl.SyncUserFiles()
 	// whatever the UDP guard's file says is of a service before this one; and
 	// a guard that is still in place when this one ends is taken out
 	resetGuardStatus()
@@ -147,6 +146,7 @@ func (s *Supervisor) Run(ctx context.Context, apply bool) {
 		cfg.Apply = apply
 		cfg.OnCoreChange = func() { go s.restartCore() }
 		cfg.OnNetwork = s.dns.SetNetwork
+		s.controllerStarted.Store(true)
 		ctl.Run(ctx, cfg)
 	}()
 
@@ -248,7 +248,8 @@ func (s *Supervisor) runCore(ctx context.Context) error {
 	// the core asks the cache only while it answers
 	set := s.dnsCache()
 	if changed, err := awgconf.Regenerate(); err != nil {
-		log.Printf("config not rebuilt, using the old one: %v", err)
+		s.v6mu.Unlock()
+		return fmt.Errorf("cannot rebuild core config: %w", err)
 	} else if changed {
 		log.Println("config rebuilt")
 	}
@@ -258,8 +259,14 @@ func (s *Supervisor) runCore(ctx context.Context) error {
 		s.dns.Configure(set.DirectDNS, cacheDialer())
 	}
 	// the user's lists as they are now, before the core reads them
-	awgconf.EnsureLists()
-	ctl.SyncUserFiles()
+	if err := awgconf.EnsureLists(); err != nil {
+		return err
+	}
+	if !s.controllerStarted.Load() && set.Mode() != ctl.ModeTunnel {
+		if err := ctl.ClearDetectorLists(); err != nil {
+			return err
+		}
+	}
 
 	// the core is embedded into dpiswitch.exe: make sure the extracted copy
 	// is present and untampered before every start (see internal/core)

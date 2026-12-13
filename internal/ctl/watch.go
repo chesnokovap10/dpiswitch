@@ -150,7 +150,7 @@ func (w *watcher) observe(cfg Config, conns []connection) {
 			!(c.viaTunnel(cfg.ProxyName) || c.byProvider(cfg.Provider) || c.byProvider(ObserveProvider) ||
 				cfg.SplitProvider != "" && c.byProvider(cfg.SplitProvider) ||
 				c.byProvider(ObserveSplitProvider) || c.inherited() ||
-				c.Rule == "Match" && c.viaDirect()) {
+				c.Rule == "Match" && (c.viaDirect() || c.viaTunnel("awg2"))) {
 			continue
 		}
 		if w.seen[dom] == nil {
@@ -310,7 +310,7 @@ func addrProbeable(c connection, tunnelProxy string) bool {
 	return !c.fromProbe() && !c.pinned() &&
 		strings.EqualFold(c.Metadata.Network, "tcp") &&
 		c.port() > 0 && c.port() != 443 &&
-		(c.viaTunnel(tunnelProxy) || c.byProvider(ObserveProvider) || c.byProvider(ObserveSplitProvider))
+		(c.Rule == "Match" && (c.viaTunnel(tunnelProxy) || c.viaTunnel("awg2")) || c.byProvider(ObserveProvider) || c.byProvider(ObserveSplitProvider))
 }
 
 // drain hands over what has been seen since the last call, with the order

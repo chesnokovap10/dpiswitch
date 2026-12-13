@@ -355,13 +355,18 @@ func status() (tray.State, string) {
 // network it shows: the verdicts kept for another network stay.
 func panicTunnel() {
 	req := paths.ResetRequest()
-	if err := os.WriteFile(req, []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+	net := ctl.LoadCached(paths.State()).Current
+	body := time.Now().Format(time.RFC3339) + "\n"
+	if ctl.ValidNetID(net) {
+		body += ctl.NetworkLine(net)
+	}
+	if err := paths.ReplaceFile(req, []byte(body)); err != nil {
 		msgBox("DPI Switch", T("The reset was not requested:")+"\n\n"+err.Error(), 0x10)
 		return
 	}
 	for i := 0; i < 40; i++ {
 		if _, err := os.Stat(req); os.IsNotExist(err) {
-			if net := ctl.LoadCached(paths.State()).Current; net != "" {
+			if net != "" {
 				msgBox("DPI Switch", fmt.Sprintf(T("Verdicts of network %s reset, all traffic goes through the tunnel.\nThe detector will start picking domains again."), net), 0x40)
 				return
 			}

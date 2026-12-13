@@ -566,8 +566,12 @@ document.addEventListener('submit', e => {
   if (q && !f._confirmed) {
     e.preventDefault();
     const submitter = e.submitter;
+    // The verdicts header may refresh while the confirmation is open.
+    const network = f.elements.namedItem('net');
+    const confirmedNetwork = network?.value;
     appDialog(q).then(ok => {
       if (!ok || !f.isConnected) return;
+      if (network) network.value = confirmedNetwork;
       f._confirmed = true;
       f.requestSubmit(submitter);
     });

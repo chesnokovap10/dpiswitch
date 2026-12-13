@@ -210,9 +210,13 @@ func LoadSettings(path string) Settings {
 
 // DecodeSettings reads an exported settings file without writing it. Missing
 // fields keep their defaults, just as they do for the settings file on disk,
-// but invalid JSON and invalid values are refused instead of being clamped.
+// but invalid values are refused before normalizing the document as on load.
 func DecodeSettings(b []byte) (Settings, error) {
-	return decodeSettings(b, nil)
+	s, err := decodeSettings(b, nil)
+	if err == nil {
+		s.clamp()
+	}
+	return s, err
 }
 
 // DecodeSettingsWithPresets validates settings against the preset set from

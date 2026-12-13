@@ -213,7 +213,7 @@ pageInit.verdicts = function (sec) {
     // focus in the table holds its refresh off (see poll in ui.js)
     x.blur();
     menu.toast(W.forgetting, true);
-    const body = new URLSearchParams({net});
+    const body = new URLSearchParams({net: trs[0].closest('table').dataset.network});
     for (const tr of trs) body.append('key', tr.dataset.key);
     try {
       const r = await fetch('/act/forget', {method: 'POST', body});
@@ -237,6 +237,8 @@ pageInit.verdicts = function (sec) {
   function chip() {
     const c = chipEl();
     if (!c) return;
+    form.elements.net.value = net || cur();
+    form.dataset.confirm = fmt(net ? W.resetNet : W.resetCur, net || cur());
     const other = shown() && net !== '';
     const id = c.querySelector('.netid');
     if (id) id.textContent = other ? net : c.dataset.cur;
@@ -259,8 +261,6 @@ pageInit.verdicts = function (sec) {
       poll(el);
     }
     // the reset is of the network shown, and asks so
-    form.elements.net.value = n;
-    form.dataset.confirm = fmt(n ? W.resetNet : W.resetCur, n || cur());
     note.hidden = !n;
     note.textContent = n ? fmt(W.netNote, n, cur()) : '';
     // the address says it: a reload -- the reset's among them -- comes

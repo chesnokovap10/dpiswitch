@@ -31,7 +31,7 @@ func TestSyncListFollowsExpiry(t *testing.T) {
 	cfg := Config{Apply: true, Provider: "p", ListPath: filepath.Join(dir, "d.txt"),
 		AddrProvider: "pi", AddrListPath: filepath.Join(dir, "ip.txt")}
 	e := &entry{Verdict: probe.Clean, ExpiresAt: time.Now().Add(time.Hour), TestedIP: "192.0.2.1"}
-	st := &state{Networks: map[string]map[string]*entry{"n": {"a.example": e}}}
+	st := &state{Current: "n", Networks: map[string]map[string]*entry{"n": {"a.example": e}}}
 
 	step := func(name string, wantReloads int32, wantRules []string) {
 		t.Helper()

@@ -122,9 +122,13 @@ func Defaults() Config {
 // the forbidden ones too: a probe would reach them past the rules. The
 // presets' file holds the ones switched on only.
 func pinnedLists() []string {
-	return []string{paths.Awg2Hosts(), paths.ForceTunnel(), paths.Data(paths.Tunnel1List),
-		paths.Data(paths.Tunnel2List), paths.Data(paths.Tunnel21List), paths.Data(paths.Tunnel12DirectList),
-		paths.EnabledPresets(), paths.ForceBlock(), paths.Presets()}
+	files := []string{paths.EnabledPresets(), paths.Presets()}
+	for _, list := range paths.UserLists {
+		if list != paths.DirectList {
+			files = append(files, paths.Data(list), paths.Data(paths.IPList(list)))
+		}
+	}
+	return files
 }
 
 // Run loops until the context is cancelled. It is the single
@@ -152,11 +156,14 @@ func Run(ctx context.Context, cfg Config) {
 	// No network yet -- a start before Wi-Fi is up. Nothing is filed or
 	// applied under it: the first cycle and the list used to go by an empty
 	// memory called "unknown", and what it filed there was applied at a
-	// later start on whatever network that was. The list of the last run
-	// stays, as it does through a Wi-Fi blip, and the main loop takes the
+	// later start on whatever network that was. The main loop takes the
 	// network up at the first tick that finds one.
 	offline := netID == noNetwork
-	if !offline {
+	if offline {
+		// The last saved network is not necessarily the one we will join.
+		// Do not publish it when processing queued edits or settings.
+		st.setCurrent("")
+	} else {
 		st.setCurrent(netID)
 		_ = st.save()
 		cfg.network(netID)
@@ -173,6 +180,7 @@ func Run(ctx context.Context, cfg Config) {
 	// before the verdicts it drops are applied: the list used to be written
 	// from them first
 	takeReset(cfg, a, st)
+	takeForget(cfg, a, st)
 
 	mode := "APPLY"
 	switch cfg.modeNow() {
@@ -295,9 +303,7 @@ func Run(ctx context.Context, cfg Config) {
 			st.setCurrent(id)
 			_ = st.save()
 			cfg.network(id)
-			if cfg.Apply {
-				applyList(cfg, a, st, netID)
-			}
+			applyList(cfg, a, st, netID)
 			if n := closeOnNetworkChange(cfg, a); n > 0 {
 				log.Printf("network changed: %d open connections routed by the detector's lists closed", n)
 			}
@@ -352,12 +358,25 @@ type Snapshot struct {
 func (s Snapshot) Blocked() int {
 	n := 0
 	for v, c := range s.Counts {
-		switch probe.Verdict(v) {
-		case probe.BlockedTCP, probe.BlockedTLS, probe.BlockedDPI, probe.BlockedQUIC, probe.MITM, probe.ContentDiff:
+		if probe.Verdict(v) != probe.CleanSplit && BlockedVerdict(probe.Verdict(v)) {
 			n += c
 		}
 	}
+	for _, e := range s.Others {
+		if probe.Verdict(e.Verdict) == probe.CleanSplit {
+			n++
+		}
+	}
 	return n
+}
+
+// BlockedVerdict classifies entries outside the active direct list.
+func BlockedVerdict(v probe.Verdict) bool {
+	switch v {
+	case probe.BlockedTCP, probe.BlockedTLS, probe.BlockedDPI, probe.BlockedQUIC, probe.MITM, probe.ContentDiff, probe.CleanSplit:
+		return true
+	}
+	return false
 }
 
 // DirectEntry: a row of the verdict tables in the UI
@@ -431,8 +450,9 @@ func LoadNet(statePath, id string) Snapshot {
 	set := LoadSettings(paths.Settings())
 	// with the cut on, its names go direct too; off, they go through the
 	// tunnel and are listed with the blocked
-	if set.SplitHello {
-		s.Direct = append(s.Direct, st.verifiedSplit(id)...)
+	cut := cutState{set.SplitHello, set.QUICFake}
+	if cut.split {
+		s.Direct = append(s.Direct, st.verifiedSplit(id, cut)...)
 		sort.Strings(s.Direct)
 	}
 	if set.Families {
@@ -446,7 +466,7 @@ func LoadNet(statePath, id string) Snapshot {
 	}
 	st.mu.Lock()
 	for dom, e := range st.Networks[id] {
-		if e.Verdict != probe.Clean && !(set.SplitHello && e.Verdict == probe.CleanSplit) {
+		if e.Verdict != probe.Clean && !cut.allowsSplit(e) {
 			s.Others = append(s.Others, directEntry(dom, e, now))
 		}
 	}
@@ -458,9 +478,10 @@ func LoadNet(statePath, id string) Snapshot {
 // snapCache: see LoadCached
 var snapCache struct {
 	sync.Mutex
-	path string
-	mod  time.Time
-	size int64
+	path        string
+	mod         time.Time
+	settingsMod time.Time
+	size        int64
 	// by the network asked for, "" the current one
 	snaps map[string]cachedSnap
 }
@@ -481,11 +502,16 @@ func LoadCached(path string) Snapshot { return LoadCachedNet(path, "") }
 // another network while the header counts the current one: each is kept.
 func LoadCachedNet(path, id string) Snapshot {
 	fi, err := os.Stat(path)
+	var settingsMod time.Time
+	if settings, err := os.Stat(paths.Settings()); err == nil {
+		settingsMod = settings.ModTime()
+	}
 	c := &snapCache
 	c.Lock()
 	defer c.Unlock()
 	// the names asked for come from a page's address: a few are kept
-	if err != nil || c.path != path || !fi.ModTime().Equal(c.mod) || fi.Size() != c.size || len(c.snaps) >= 8 {
+	if err != nil || !settingsMod.Equal(c.settingsMod) || c.path != path || !fi.ModTime().Equal(c.mod) || fi.Size() != c.size || len(c.snaps) >= 8 {
+		c.settingsMod = settingsMod
 		c.snaps, c.path, c.mod, c.size = map[string]cachedSnap{}, path, time.Time{}, 0
 		if err == nil {
 			c.mod, c.size = fi.ModTime(), fi.Size()
@@ -598,7 +624,7 @@ func onSettingsChanged(cfg Config, s Settings, a *api, st *state, netID string) 
 			applyList(cfg, a, st, netID)
 		}
 		if splitOn && netID != noNetwork {
-			n := closeVerifiedSplit(a, st, netID)
+			n := closeVerifiedSplit(a, splitNames(cfg, st, netID))
 			log.Printf("the ClientHello cut switched on: %d verified connections moved", n)
 		}
 		// the cut switched off: its list is empty now, and what it sent

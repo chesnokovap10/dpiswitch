@@ -10,6 +10,9 @@ import (
 	"dpiswitch/internal/ctl"
 	"dpiswitch/internal/paths"
 	"dpiswitch/internal/presets"
+
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 // The second tunnel's presets themselves: each is edited in a dialog of its
@@ -32,6 +35,7 @@ type presetGroup struct {
 // Go supplies the whole tree and its translated order, including user presets.
 func (v *view) PresetCategories() []presets.Category {
 	out := presets.Categories()
+	order := collate.New(language.Make(v.Lang), collate.IgnoreCase)
 	slices.SortFunc(out, func(a, b presets.Category) int {
 		if a.ID == "other" && b.ID != "other" {
 			return 1
@@ -39,7 +43,10 @@ func (v *view) PresetCategories() []presets.Category {
 		if b.ID == "other" && a.ID != "other" {
 			return -1
 		}
-		return strings.Compare(strings.ToLower(v.CategoryTitle(a)), strings.ToLower(v.CategoryTitle(b)))
+		if n := order.CompareString(v.CategoryTitle(a), v.CategoryTitle(b)); n != 0 {
+			return n
+		}
+		return strings.Compare(a.ID, b.ID)
 	})
 	return out
 }
@@ -53,6 +60,7 @@ func (v *view) CategoryTitle(c presets.Category) string {
 
 func (v *view) PresetGroups() []presetGroup {
 	a := presetsViewData(v.Data)
+	order := collate.New(language.Make(v.Lang), collate.IgnoreCase)
 	var out []presetGroup
 	for _, c := range v.PresetCategories() {
 		g := presetGroup{ID: c.ID, Title: v.CategoryTitle(c), Custom: c.Custom}
@@ -69,7 +77,7 @@ func (v *view) PresetGroups() []presetGroup {
 			continue
 		}
 		slices.SortFunc(g.Presets, func(a, b preset) int {
-			if n := strings.Compare(strings.ToLower(v.T(a.Title)), strings.ToLower(v.T(b.Title))); n != 0 {
+			if n := order.CompareString(v.T(a.Title), v.T(b.Title)); n != 0 {
 				return n
 			}
 			return strings.Compare(a.ID, b.ID)
@@ -282,7 +290,7 @@ func (s *Server) refusePreset(w http.ResponseWriter, r *http.Request, d presetDr
 	} else {
 		a.Draft = &d
 	}
-	pageData := listsData()
+	pageData := s.listsData()
 	pageData.awg2 = a
 	v.Data = pageData
 	render(w, v, "presets")

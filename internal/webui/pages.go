@@ -117,17 +117,7 @@ func unicodeName(dom string) string {
 
 // verdictCats: the verdict table's tabs and what goes under each
 var verdictCats = map[string]func(v probe.Verdict) bool{
-	"blocked": func(v probe.Verdict) bool {
-		switch v {
-		case probe.BlockedTCP, probe.BlockedTLS, probe.BlockedDPI, probe.BlockedQUIC, probe.MITM, probe.ContentDiff:
-			return true
-		case probe.CleanSplit:
-			// listed here only while the cut is off: it goes through the
-			// tunnel then (see ctl.LoadNet)
-			return true
-		}
-		return false
-	},
+	"blocked": ctl.BlockedVerdict,
 	"slow":    func(v probe.Verdict) bool { return v == probe.Slower },
 	"unknown": func(v probe.Verdict) bool { return v == probe.Inconcl },
 }
@@ -271,7 +261,9 @@ var routeSpecs = []routeSpec{
 // left by an older version keeps the route that actually won.
 var ruleSpecs = append(append([]routeSpec{{"block", paths.BlockList}}, routeSpecs...), routeSpec{"direct", paths.DirectList})
 
-func listsData() lists {
+func (s *Server) listsData() lists {
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
 	l := lists{Direct: readEntries(paths.DirectList), Block: readEntries(paths.BlockList), awg2: awg2Data(), DefaultTunnel: loadSettings().DefaultTunnel}
 	var listed []string
 	for _, route := range ruleSpecs {

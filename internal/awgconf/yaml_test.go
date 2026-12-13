@@ -395,7 +395,8 @@ func TestRenderNoFirstRoutesInsideAwg2ToExistingGroup(t *testing.T) {
 		t.Fatal("inside awg2 rule points at removed tunnel2 group")
 	}
 	for _, rule := range []string{
-		"  - IP-CIDR6,fd7a:a1c3:8b42:8::/64," + ctl.Tunnel2OnlyGroup + ",no-resolve\n",
+		"  - IP-CIDR6,fd7a:a1c3:8b42:8::/64," + ctl.RouteAwg2Group + ",no-resolve\n",
+		"  - name: " + ctl.RouteAwg2Group + "\n",
 		"  - name: " + ctl.Tunnel2OnlyGroup + "\n",
 	} {
 		if !strings.Contains(out, rule) {

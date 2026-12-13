@@ -432,7 +432,7 @@ func (s *Server) actRouteList(w http.ResponseWriter, r *http.Request) {
 	moved, err, closeErr := s.saveRouteEntries(byFile)
 	ok, msg := saved(r, err, moved, closeErr)
 	v := &view{Lang: lang(r), Page: "lists", Path: back(r), St: s.status(), Msg: &flash{ok, msg}}
-	d := listsData()
+	d := s.listsData()
 	d.TunnelEntries, d.Routes = shown, shownRoutes
 	v.Data = d
 	render(w, v, "list-tunnel")
@@ -442,49 +442,29 @@ func (s *Server) actRouteList(w http.ResponseWriter, r *http.Request) {
 // A row moved between files must never disappear or retain two routes when a
 // later write fails. Connection moves happen only after every file is durable.
 func (s *Server) saveRouteEntries(byFile map[string][]string) (moved int, err, closeErr error) {
-	if err := paths.UserReady(); err != nil {
-		return 0, err, nil
-	}
 	s.listMu.Lock()
-	old := map[string][]string{}
-	var snapshots []fileSnapshot
-	for _, spec := range ruleSpecs {
-		old[spec.List] = readEntries(spec.List)
-		snap, snapErr := takeSnapshot(paths.User(spec.List))
-		if snapErr != nil {
-			s.listMu.Unlock()
-			return 0, snapErr, nil
-		}
-		snapshots = append(snapshots, snap)
-	}
-	apps, snapErr := takeSnapshot(paths.User(paths.AppsList))
-	if snapErr != nil {
-		s.listMu.Unlock()
-		return 0, snapErr, nil
-	}
-	snapshots = append(snapshots, apps)
-	rollback := func(cause error) error {
-		if restoreErr := restoreSnapshots(snapshots); restoreErr != nil {
-			return errors.Join(cause, fmt.Errorf("rollback: %w", restoreErr))
-		}
-		return cause
-	}
-	for _, spec := range ruleSpecs {
-		if err := writeEntries(spec.List, byFile[spec.List]); err != nil {
-			err = rollback(err)
-			s.listMu.Unlock()
-			return 0, err, nil
-		}
-	}
-	if err := paths.RemoveRetry(paths.User(paths.AppsList)); err != nil {
-		err = rollback(err)
-		s.listMu.Unlock()
+	old, err := commitRouteEntries(byFile)
+	s.listMu.Unlock()
+	if err != nil {
 		return 0, err, nil
 	}
-	s.listMu.Unlock()
-
 	moved, closeErr = closeRouteEntriesChange(ruleSpecs, old, byFile)
 	return moved, nil, closeErr
+}
+
+// Caller holds listMu. A full replacement includes every list, even empty ones.
+func commitRouteEntries(byFile map[string][]string) (map[string][]string, error) {
+	if err := paths.UserReady(); err != nil {
+		return nil, err
+	}
+	old := map[string][]string{}
+	next := map[string][]string{}
+	for _, spec := range ruleSpecs {
+		old[spec.List] = readEntries(spec.List)
+		next[spec.List] = byFile[spec.List]
+	}
+	_, err := replaceRouteFiles(next)
+	return old, err
 }
 
 type listShadow struct{ entry, list string }

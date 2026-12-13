@@ -778,8 +778,19 @@ func probeBatch(cfg Config, a *api, st *state, netID string, w *watcher, queue [
 			v6Reached = v6Reached || reachedV6
 			mu.Unlock()
 
+			var nodes map[int]string
+			if rep.Verdict == probe.Clean {
+				for i, ep := range eps {
+					if plainAddressPort(dom, ep) && reps[i].Verdict == probe.Clean && reps[i].TestedIP != "" {
+						if nodes == nil {
+							nodes = map[int]string{}
+						}
+						nodes[ep.port] = reps[i].TestedIP
+					}
+				}
+			}
 			<-quickDone
-			file(checked{dom, rep, eps, checkFacts{directDown: directDown, noV6: noV6, unprobed: unprobed,
+			file(checked{dom, rep, eps, checkFacts{tcpNodes: nodes, directDown: directDown, noV6: noV6, unprobed: unprobed,
 				noQUIC: noQUIC, noTCP: noTCP, v6: v6Too && !v6Unknown, v6Unknown: v6Too && v6Unknown}})
 		}(dom)
 	}
@@ -851,6 +862,7 @@ type checked struct {
 
 // checkFacts: what the probes of one name showed over all of its ports.
 type checkFacts struct {
+	tcpNodes   map[int]string
 	directDown bool // the direct side failed on a TCP port, see entry.DirectDown
 	noV6       bool // see probe.Report.DirectNoV6
 	unprobed   int  // ports the name was seen on beyond maxEndpoints
@@ -945,6 +957,7 @@ func record(cfg Config, st *state, netID, dom string, rep probe.Report, eps []en
 		DecidedAt:  now,
 		CheckedAt:  now,
 		TestedIP:   rep.TestedIP,
+		TCPNodes:   f.tcpNodes,
 		Endpoints:  endpointStrings(eps),
 		DirectDown: rep.Verdict == probe.Inconcl && directDown,
 		Alone:      cfg.alone,
@@ -1144,17 +1157,7 @@ func splitNames(cfg Config, st *state, netID string) []string {
 	if !cut.split || cfg.modeNow() == ModeTunnel || netID == "" || netID == noNetwork {
 		return nil
 	}
-	splits := st.verifiedSplit(netID)
-	if !cut.quicFake {
-		// a name going direct over QUIC alone needs the decoy: without it
-		// it has no way direct at all
-		noTCP := st.verifiedSplitNoTCP(netID)
-		splits = slices.DeleteFunc(splits, func(d string) bool {
-			_, ok := slices.BinarySearch(noTCP, d)
-			return ok
-		})
-	}
-	return splits
+	return st.verifiedSplit(netID, cut)
 }
 
 // noTCPNames: of the cut's names, the ones going direct over QUIC alone
@@ -1271,6 +1274,11 @@ func writeSplit(cfg Config, a *api, st *state, netID string, splits []string, fo
 func syncList(cfg Config, a *api, st *state, netID string, force bool) {
 	listMu.Lock()
 	defer listMu.Unlock()
+	// A fast probe can finish after the main loop has switched networks.
+	// Guard publication as well as recording, under the same lock as setCurrent.
+	if cfg.stale() || st.current() != netID {
+		return
+	}
 	// a file already written whose reload failed: the comparison below
 	// finds it in line with memory, and without this the core kept the old
 	// rules until it restarted
@@ -1434,15 +1442,16 @@ func takeResetOne(cfg Config, a *api, st *state, req string) bool {
 	case err != nil:
 		return false // none, or held open a moment: the next second
 	}
+	listMu.Lock()
 	cur := st.current()
 	id := requestNetwork(b)
 	if id == "" {
 		id = cur
 	}
 	if id == "" || id == noNetwork {
+		listMu.Unlock()
 		return false // no network known yet: the request waits for one
 	}
-	listMu.Lock()
 	resetDropped += st.resetVerdicts(id)
 	err = st.save()
 	if err != nil {

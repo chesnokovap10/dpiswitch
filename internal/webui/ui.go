@@ -272,7 +272,7 @@ func (s *Server) pageData(r *http.Request, page string, v *view) any {
 		d.Words = verdictWords(v)
 		return d
 	case "lists":
-		return listsData()
+		return s.listsData()
 	case "settings":
 		return settingsData()
 	case "logs":

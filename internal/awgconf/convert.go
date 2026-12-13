@@ -814,26 +814,18 @@ func render(c *Conf) (string, error) {
 		}
 	}
 	w("")
-	w("  # 2. addressing INSIDE the tunnels. It lives in ULA space, which the local")
-	w("  #    networks block sends direct -- including the DNS server inside the tunnel.")
-	w("  #    These have to come first, or that DNS would be dialled on the local")
-	w("  #    network, where nothing answers.")
-	if c != nil {
-		writeInsideRules(w, c, tunDNS, "tunnel")
-	}
-	if c2 != nil {
-		// The address and resolver inside awg2 are reachable through awg2
-		// alone. The old tunnel2 select group no longer exists in generated
-		// configs; leaving that name here makes mihomo reject the whole file
-		// when only the second tunnel is loaded.
-		writeInsideRules(w, c2, tun2DNS, ctl.Tunnel2OnlyGroup)
-	}
-	w("")
-	w("  # 3. forbidden: refused in every mode, above everything but the tunnels'")
-	w("  #    own addresses -- a local address the user named included")
+	w("  # 2. User blocks take priority over inside addresses and LAN bypass.")
 	w("  - RULE-SET,force-block-apps,REJECT")
 	w("  - RULE-SET,force-block,REJECT")
 	w("  - RULE-SET,force-block-ip,REJECT,no-resolve")
+	w("")
+	w("  # 3. Internal IPv6 addresses use their strict, switchable tunnel route.")
+	if c != nil {
+		writeInsideRules(w, c, tunDNS, ctl.RouteAwg1Group)
+	}
+	if c2 != nil {
+		writeInsideRules(w, c2, tun2DNS, ctl.RouteAwg2Group)
+	}
 	w("")
 	// An explicitly listed private destination may live behind a VPN rather
 	// than on this LAN. Only IP entries override the LAN bypass; process and
@@ -1233,7 +1225,7 @@ func Regenerate() (bool, error) {
 
 // EnsureLists creates missing list files: a provider without
 // its file prevents the core from starting
-func EnsureLists() {
+func EnsureLists() error {
 	files := []string{paths.Verified(), paths.VerifiedAddr(), paths.VerifiedSplit(), paths.VerifiedSplitNoQUIC(), paths.VerifiedSplitNoTCP(), paths.QUICDecoyOff(), paths.ObserveAll(), paths.ObserveSplit(), paths.Presets(), paths.EnabledPresets(),
 		paths.Inherit(), paths.InheritIP(), paths.Hold(), paths.Refuse(), paths.FamilyDirect(), paths.FamilyTunnel()}
 	for _, l := range paths.UserLists {
@@ -1241,9 +1233,21 @@ func EnsureLists() {
 	}
 	for _, p := range files {
 		if _, err := os.Stat(p); err != nil {
-			os.WriteFile(p, []byte("# empty\n"), 0o644)
+			if err := os.WriteFile(p, []byte("# empty\n"), 0o644); err != nil {
+				return err
+			}
 		}
 	}
+	ctl.SyncUserFiles()
+	if ctl.LoadSettings(paths.Settings()).Mode() == ctl.ModeTunnel {
+		for _, path := range []string{paths.ObserveAll(), paths.ObserveSplit()} {
+			if err := paths.ReplaceFile(path, []byte("# empty\n")); err != nil {
+				return err
+			}
+		}
+		return ctl.ClearDetectorLists()
+	}
+	return nil
 }
 
 // bootstrapDNS: resolvers given by address, not by name. Plain

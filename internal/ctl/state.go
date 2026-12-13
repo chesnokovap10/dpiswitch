@@ -34,7 +34,10 @@ type entry struct {
 	// used to probe 443 alone -- and speedtest servers, which work on 20000
 	// and have nothing on 443, could never be confirmed clean again.
 	Endpoints []string `json:"endpoints,omitempty"`
-	Reverts   int      `json:"reverts"` // how many times the domain has been reverted
+	// TCPNodes records the actual address of each successful plain TCP
+	// check. TestedIP is only the representative result for the whole name.
+	TCPNodes map[int]string `json:"tcp_nodes,omitempty"`
+	Reverts  int            `json:"reverts"` // how many times the domain has been reverted
 	// DirectDown: an INCONCLUSIVE whose direct side failed on some TCP port,
 	// and not the way the tunnel side did (see directDownOn) -- no proof of
 	// blocking, but the host does not work direct. A family must not sweep
@@ -153,6 +156,20 @@ func loadState(path string) *state {
 	if s.Networks == nil {
 		s.Networks = map[string]map[string]*entry{}
 	}
+	// Old multi-port records did not preserve the mapping. Keep the
+	// domain verdict but schedule an early recheck before lending an IP.
+	for _, network := range s.Networks {
+		for name, e := range network {
+			if e != nil && e.Verdict == probe.Clean && e.TCPNodes == nil && e.RecheckAt.IsZero() && (len(e.Endpoints) > 1 || e.CheckedAt.After(e.DecidedAt)) {
+				for _, raw := range e.Endpoints {
+					if ep, ok := parseEndpoint(raw); ok && plainAddressPort(name, ep) {
+						e.RecheckAt = time.Unix(1, 0)
+						break
+					}
+				}
+			}
+		}
+	}
 	// what a start offline filed under no network at all (see noNetwork)
 	delete(s.Networks, noNetwork)
 	delete(s.V6, noNetwork)
@@ -219,6 +236,8 @@ func (s *state) current() string {
 }
 
 func (s *state) setCurrent(id string) {
+	listMu.Lock()
+	defer listMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Current = id
@@ -350,7 +369,7 @@ func (s *state) madeAlone(id string, idle time.Duration) []string {
 
 // verifiedSplit: the names that go direct with the ClientHello cut. A bare
 // address has no name to cut.
-func (s *state) verifiedSplit(id string) []string {
+func (s *state) verifiedSplit(id string, cut cutState) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []string
@@ -359,7 +378,7 @@ func (s *state) verifiedSplit(id string) []string {
 		if _, addr := probe.AddrKey(dom); addr {
 			continue
 		}
-		if e.Verdict == probe.CleanSplit && now.Before(e.ExpiresAt) {
+		if cut.allowsSplit(e) && now.Before(e.ExpiresAt) {
 			out = append(out, dom)
 		}
 	}
@@ -432,6 +451,18 @@ func (s *state) verifiedAddrs(id string) []string {
 	return out
 }
 
+func plainAddressPort(dom string, ep endpoint) bool {
+	_, bare := probe.AddrKey(dom)
+	return !ep.udp && ep.port != 443 && (bare || ep.port != 80)
+}
+
+func (e *entry) tcpNode(port int) string {
+	if e.TCPNodes == nil && !e.CheckedAt.After(e.DecidedAt) && len(e.Endpoints) == 1 && e.Endpoints[0] == (endpoint{port: port}).String() {
+		return e.TestedIP // unambiguous single-port record from before TCPNodes
+	}
+	return e.TCPNodes[port]
+}
+
 func (s *state) verifiedAddrPorts(id string) map[string]map[int]bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -441,14 +472,13 @@ func (s *state) verifiedAddrPorts(id string) map[string]map[int]bool {
 		if e.Verdict != probe.Clean || e.Alone || !now.Before(e.ExpiresAt) { // Alone: see verified
 			continue
 		}
-		ip := net.ParseIP(e.TestedIP)
-		if ip == nil {
-			continue
-		}
-		_, bare := probe.AddrKey(dom)
 		for _, x := range e.Endpoints {
 			ep, ok := parseEndpoint(x)
-			if !ok || ep.udp || (!bare && (ep.port == 443 || ep.port == 80)) {
+			if !ok || !plainAddressPort(dom, ep) {
+				continue
+			}
+			ip := net.ParseIP(e.tcpNode(ep.port))
+			if ip == nil {
 				continue
 			}
 			if ports[ip.String()] == nil {
@@ -472,7 +502,7 @@ func (s *state) onNode(id, ip string, port int) []string {
 	defer s.mu.Unlock()
 	var out []string
 	for dom, e := range s.Networks[id] {
-		if e.Verdict != probe.Clean || !node.Equal(net.ParseIP(e.TestedIP)) {
+		if e.Verdict != probe.Clean || !node.Equal(net.ParseIP(e.tcpNode(port))) {
 			continue
 		}
 		for _, x := range e.Endpoints {
@@ -555,7 +585,14 @@ func (s *state) touchIPs(id string, ips []string) int {
 	now := time.Now()
 	n := 0
 	for _, e := range s.Networks[id] {
-		if p := net.ParseIP(e.TestedIP); p != nil && set[p.String()] {
+		seen := set[net.ParseIP(e.TestedIP).String()]
+		for _, ip := range e.TCPNodes {
+			if set[net.ParseIP(ip).String()] {
+				seen = true
+				break
+			}
+		}
+		if seen {
 			e.LastSeen = now
 			n++
 		}

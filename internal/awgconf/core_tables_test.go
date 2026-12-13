@@ -194,7 +194,7 @@ func coreCells(t *testing.T, core, peer, mode string, r row, alive map[string]bo
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			socksDialHost(socks, c.host, 80)
+			socksDialHost(t, socks, c.host, 80)
 		}()
 	}
 	wg.Wait()
@@ -282,22 +282,32 @@ func (a *coreAPI) alive(proxy, url string) (up, checked bool) {
 
 // socksDialHost: a SOCKS5 CONNECT to host:port by name, through the
 // listener on socksPort, which routes by the rules
-func socksDialHost(socksPort int, host string, port int) {
+func socksDialHost(t *testing.T, socksPort int, host string, port int) {
+	t.Helper()
 	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", socksPort), 2*time.Second)
 	if err != nil {
+		t.Errorf("SOCKS request for %s: %v", host, err)
 		return
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(8 * time.Second))
 	if _, err := c.Write([]byte{5, 1, 0}); err != nil {
+		t.Errorf("SOCKS request for %s: %v", host, err)
 		return
 	}
-	if _, err := io.ReadFull(c, make([]byte, 2)); err != nil {
+	var reply [2]byte
+	if _, err := io.ReadFull(c, reply[:]); err != nil {
+		t.Errorf("SOCKS request for %s: %v", host, err)
+		return
+	}
+	if reply != [2]byte{5, 0} {
+		t.Errorf("SOCKS greeting for %s: %v", host, reply)
 		return
 	}
 	req := append([]byte{5, 1, 0, 3, byte(len(host))}, host...)
 	req = append(req, byte(port>>8), byte(port))
 	if _, err := c.Write(req); err != nil {
+		t.Errorf("SOCKS request for %s: %v", host, err)
 		return
 	}
 	io.ReadFull(c, make([]byte, 10))

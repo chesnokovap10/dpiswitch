@@ -312,7 +312,11 @@ func (s *Server) actReset(w http.ResponseWriter, r *http.Request) {
 		s.redirect(w, r, err, "")
 		return
 	}
-	net := otherNet(r)
+	net := targetNetwork(r)
+	if net != "" && !ctl.ValidNetID(net) {
+		http.Error(w, "invalid network", http.StatusBadRequest)
+		return
+	}
 	body := time.Now().Format(time.RFC3339) + "\n"
 	if net != "" {
 		body += ctl.NetworkLine(net)
@@ -329,7 +333,7 @@ func (s *Server) actReset(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := 0; i < 40; i++ {
 		if _, err := os.Stat(req); os.IsNotExist(err) {
-			if net != "" {
+			if net != "" && net != ctl.SavedNetwork(paths.State()) {
 				s.redirect(w, r, nil, "Verdicts of network %s reset: its sites are checked anew when you are on it again", net)
 				return
 			}
@@ -341,14 +345,14 @@ func (s *Server) actReset(w http.ResponseWriter, r *http.Request) {
 	s.redirect(w, r, nil, "Reset requested: the service takes it as soon as its controller runs")
 }
 
-// otherNet: the network a verdicts page's action names (net), "" for the
-// current one or none that could be a network
-func otherNet(r *http.Request) string {
-	net := r.FormValue("net")
-	if !ctl.ValidNetID(net) || net == ctl.LoadCached(paths.State()).Current {
-		return ""
+// Bind even a current-network action to the network the user saw. The
+// service may not pick up a queued request until the next network.
+func targetNetwork(r *http.Request) string {
+	id := r.FormValue("net")
+	if id == "" {
+		id = ctl.SavedNetwork(paths.State())
 	}
-	return net
+	return id
 }
 
 // actForget resets verdicts, from their rows on the verdicts page -- one,
@@ -387,7 +391,11 @@ func (s *Server) actForget(w http.ResponseWriter, r *http.Request) {
 	// met between being made and being written was taken empty -- the page
 	// said the verdict was reset, and nothing was
 	// of the network the page shows: another's verdict goes from that one
-	net := otherNet(r)
+	net := targetNetwork(r)
+	if net != "" && !ctl.ValidNetID(net) {
+		http.Error(w, "invalid network", http.StatusBadRequest)
+		return
+	}
 	body := strings.Join(keys, "\n") + "\n"
 	if net != "" {
 		body = ctl.NetworkLine(net) + body
@@ -411,7 +419,7 @@ func (s *Server) actForget(w http.ResponseWriter, r *http.Request) {
 		}
 		time.Sleep(forgetWait / 40)
 	}
-	if net != "" {
+	if net != "" && net != ctl.SavedNetwork(paths.State()) {
 		// nothing goes by another network's verdicts: no connection to move
 		msg := fmt.Sprintf(tr(l, "Verdict reset in network %s: %s is checked anew when you are on it again"), net, entry)
 		if len(keys) > 1 {

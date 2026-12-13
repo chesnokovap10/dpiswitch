@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dpiswitch/internal/paths"
+	"dpiswitch/internal/probe"
 )
 
 // Turning auto-switch off takes effect within a second. The main loop reads
@@ -36,6 +37,11 @@ func (cfg Config) modeNow() string {
 
 // cutState: the ClientHello cut and the QUIC decoy, switched on or off
 type cutState struct{ split, quicFake bool }
+
+// A QUIC-only verdict is usable only with the QUIC decoy enabled.
+func (c cutState) allowsSplit(e *entry) bool {
+	return c.split && e.Verdict == probe.CleanSplit && (!e.NoTCP || c.quicFake)
+}
 
 // cutNow: the cut and the decoy as the user switched them now, not as the
 // copy of the settings a cycle started with. A cycle begun with the cut on
@@ -294,6 +300,9 @@ func watchSettings(ctx context.Context, cfg Config, a *api, st *state, last Sett
 		// as the cycle has it: this copy's is the start's, and the lists of
 		// inheritance were written for a first tunnel there was none of
 		cfg.alone = noFirstTunnel()
+		if cfg.gen != nil {
+			cfg.genAt = cfg.gen.Load()
+		}
 		switch now := ns.Mode(); {
 		case now != was:
 			// the settings as they are now: this copy may have started
@@ -314,8 +323,7 @@ func watchSettings(ctx context.Context, cfg Config, a *api, st *state, last Sett
 // closeVerifiedSplit closes only the application connections whose route is
 // changed when the ClientHello cut is enabled. In Observe they were plain
 // direct; in On they were in the tunnel. User-pinned routes stay untouched.
-func closeVerifiedSplit(a *api, st *state, id string) int {
-	names := st.verifiedSplit(id)
+func closeVerifiedSplit(a *api, names []string) int {
 	if len(names) == 0 {
 		return 0
 	}

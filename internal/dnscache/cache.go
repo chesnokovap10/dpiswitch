@@ -410,11 +410,12 @@ func (s *Server) ask(q []byte) (msg []byte, hole bool, err error) {
 							s.noteHole(holedBy, uq)
 						}
 						return r.msg, false, nil
+					} else {
+						if holed == nil {
+							holed, holedBy = r.msg, r.u.r.Raw
+						}
+						r.err = errors.New("a loopback address: the name is blocked there")
 					}
-					if holed == nil {
-						holed, holedBy = r.msg, r.u.r.Raw
-					}
-					r.err = errors.New("a loopback address: the name is blocked there")
 				} else {
 					r.err = fmt.Errorf("rcode %d", r.msg[3]&0x0f)
 				}

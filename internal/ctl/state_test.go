@@ -116,7 +116,7 @@ func TestVerifiedAddrs(t *testing.T) {
 	live := now.Add(time.Hour)
 	st := &state{Networks: map[string]map[string]*entry{"net": {
 		"tula.qms.ru": {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "212.12.2.243",
-			Endpoints: []string{"tcp/20000", "tcp/443", "quic/443"}},
+			TCPNodes: map[int]string{20000: "212.12.2.243"}, Endpoints: []string{"tcp/20000", "tcp/443", "quic/443"}},
 		// the same node under another name: one rule, the ports joined
 		"alias.qms.ru": {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "212.12.2.243",
 			Endpoints: []string{"tcp/8080"}},
@@ -258,7 +258,7 @@ func TestSuspectAddress(t *testing.T) {
 	live := time.Now().Add(time.Hour)
 	st := &state{Networks: map[string]map[string]*entry{"n": {
 		"@192.0.2.4":   {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "192.0.2.4", Endpoints: []string{"tcp/20000"}},
-		"a.qms.ru":     {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "192.0.2.4", Endpoints: []string{"tcp/20000", "tcp/443"}},
+		"a.qms.ru":     {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "192.0.2.4", TCPNodes: map[int]string{20000: "192.0.2.4"}, Endpoints: []string{"tcp/20000", "tcp/443"}},
 		"b.qms.ru":     {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "192.0.2.4", Endpoints: []string{"tcp/8080"}},
 		"other.qms.ru": {Verdict: probe.Clean, ExpiresAt: live, TestedIP: "192.0.2.9", Endpoints: []string{"tcp/20000"}},
 	}}}

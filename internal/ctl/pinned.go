@@ -1,8 +1,11 @@
 package ctl
 
 import (
+	"net/netip"
 	"os"
 	"strings"
+
+	"dpiswitch/internal/probe"
 )
 
 // Names the user's own lists route: second-tunnel presets, the awg2 list and
@@ -20,7 +23,8 @@ type nameSet struct {
 	sub    map[string]bool // everything under the name, not the name itself
 	one    map[string]bool // a name one level under it, as "*." is in the core
 	// lines with a "*" past a "*." at the start: matched as the core does
-	wild *[]string
+	wild     *[]string
+	networks []netip.Prefix
 }
 
 // loadPinned reads rule-provider files in either format the config uses:
@@ -40,7 +44,7 @@ func loadPinned(files []string) nameSet {
 	return n
 }
 
-func (n nameSet) add(line string) {
+func (n *nameSet) add(line string) {
 	l := strings.ToLower(strings.TrimSpace(line))
 	if l == "" || strings.HasPrefix(l, "#") {
 		return
@@ -55,12 +59,22 @@ func (n nameSet) add(line string) {
 		}
 		val, _, _ = strings.Cut(val, ",")
 		switch strings.TrimSpace(kind) {
+		case "ip-cidr", "ip-cidr6":
+			if p, err := netip.ParsePrefix(strings.TrimSpace(val)); err == nil {
+				n.networks = append(n.networks, p)
+			}
 		case "domain-suffix":
 			n.suffix[strings.TrimSpace(val)] = true
 		case "domain":
 			n.exact[strings.TrimSpace(val)] = true
 		}
 		return // IP ranges and other rules name no host
+	}
+	if strings.Contains(l, "/") {
+		if p, err := netip.ParsePrefix(l); err == nil {
+			n.networks = append(n.networks, p)
+			return
+		}
 	}
 	if strings.Contains(strings.TrimPrefix(l, "*."), "*") {
 		if n.wild != nil {
@@ -83,6 +97,18 @@ func (n nameSet) add(line string) {
 }
 
 func (n nameSet) has(dom string) bool {
+	if ip, ok := probe.AddrKey(dom); ok {
+		addr, err := netip.ParseAddr(ip)
+		if err != nil {
+			return false
+		}
+		for _, p := range n.networks {
+			if p.Contains(addr.Unmap()) {
+				return true
+			}
+		}
+		return false
+	}
 	if n.exact[dom] || n.suffix[dom] {
 		return true
 	}

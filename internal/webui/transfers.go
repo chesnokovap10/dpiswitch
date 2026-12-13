@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -48,7 +49,9 @@ func routingBody() ([]byte, error) {
 }
 
 func (s *Server) handleListExport(w http.ResponseWriter, r *http.Request) {
+	s.listMu.Lock()
 	body, err := routingBody()
+	s.listMu.Unlock()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -203,65 +206,72 @@ type appliedImport struct {
 	oldSettings, newSettings     ctl.Settings
 }
 
+// replaceRouteFiles snapshots every affected file before the first write.
+// The caller holds listMu, and may undo the write if the catalog fails.
+func replaceRouteFiles(next map[string][]string) ([]fileSnapshot, error) {
+	var snapshots []fileSnapshot
+	for _, spec := range ruleSpecs {
+		if _, ok := next[spec.List]; !ok {
+			continue
+		}
+		snap, err := takeSnapshot(paths.User(spec.List))
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, snap)
+	}
+	if _, ok := next[paths.DirectList]; ok {
+		apps, err := takeSnapshot(paths.User(paths.AppsList))
+		if err != nil {
+			return nil, err
+		}
+		snapshots = append(snapshots, apps)
+	}
+	for i, snap := range snapshots {
+		var err error
+		if snap.path == paths.User(paths.AppsList) {
+			err = paths.RemoveRetry(snap.path)
+		} else {
+			name := filepath.Base(snap.path)
+			err = writeEntries(name, next[name])
+		}
+		if err != nil {
+			return nil, errors.Join(err, restoreSnapshots(snapshots[:i]))
+		}
+	}
+	return snapshots, nil
+}
+
 func (s *Server) applyImport(plan importPlan) (appliedImport, error) {
+	s.listMu.Lock()
+	defer s.listMu.Unlock()
 	oldCatalog := presets.LoadCatalog()
 	result := appliedImport{oldLists: map[string][]string{}, oldRoutes: map[string][]string{}, oldCategories: oldCatalog.Categories, oldPresets: oldCatalog.Presets, oldSettings: loadSettings()}
 	result.newCategories, result.newPresets, result.newSettings = result.oldCategories, result.oldPresets, result.oldSettings
 	if err := paths.UserReady(); err != nil {
 		return result, err
 	}
-	s.listMu.Lock()
-	defer s.listMu.Unlock()
-	var snapshots []fileSnapshot
+	next := map[string][]string{}
 	for _, kind := range plan.kinds {
 		if kind == "routes" {
 			for _, spec := range routeSpecs {
 				result.oldRoutes[spec.List] = readEntries(spec.List)
-				snap, err := takeSnapshot(paths.User(spec.List))
-				if err != nil {
-					return result, err
-				}
-				snapshots = append(snapshots, snap)
-				if err := writeEntries(spec.List, plan.routes[spec.List]); err != nil {
-					restoreSnapshots(snapshots)
-					return result, err
-				}
+				next[spec.List] = plan.routes[spec.List]
 			}
-			continue
+		} else if name := listFile[kind]; name != "" {
+			result.oldLists[kind] = readEntries(name)
+			next[name] = plan.lists[kind]
 		}
-		name := listFile[kind]
-		if name == "" {
-			continue
-		}
-		result.oldLists[kind] = readEntries(name)
-		snap, err := takeSnapshot(paths.User(name))
-		if err != nil {
-			return result, err
-		}
-		snapshots = append(snapshots, snap)
-		if err := writeEntries(name, plan.lists[kind]); err != nil {
-			restoreSnapshots(snapshots)
-			return result, err
-		}
-		if kind == "direct" {
-			apps, err := takeSnapshot(paths.User(paths.AppsList))
-			if err != nil {
-				restoreSnapshots(snapshots)
-				return result, err
-			}
-			snapshots = append(snapshots, apps)
-			if err := paths.RemoveRetry(apps.path); err != nil {
-				restoreSnapshots(snapshots)
-				return result, err
-			}
-		}
+	}
+	snapshots, err := replaceRouteFiles(next)
+	if err != nil {
+		return result, err
 	}
 	if !plan.hasPS {
 		return result, nil
 	}
 	if err := presets.ReplaceCatalog(presets.Catalog{Categories: plan.categories, Presets: plan.presets}); err != nil {
-		restoreSnapshots(snapshots)
-		return result, err
+		return result, errors.Join(err, restoreSnapshots(snapshots))
 	}
 	result.newCategories, result.newPresets = plan.categories, plan.presets
 	known := map[string]bool{}
@@ -275,9 +285,7 @@ func (s *Server) applyImport(plan importPlan) (appliedImport, error) {
 			return nil
 		})
 		if err != nil {
-			presets.ReplaceCatalog(presets.Catalog{Categories: result.oldCategories, Presets: result.oldPresets})
-			restoreSnapshots(snapshots)
-			return result, err
+			return result, errors.Join(err, presets.ReplaceCatalog(oldCatalog), restoreSnapshots(snapshots))
 		}
 		result.newSettings = set
 	}

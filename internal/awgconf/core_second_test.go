@@ -107,7 +107,7 @@ func TestCoreSecondSwitch(t *testing.T) {
 	}
 	route := func(r run, host string) string {
 		t.Helper()
-		socksDialHost(r.socks, host, 80)
+		socksDialHost(t, r.socks, host, 80)
 		_, target := routedBy(t, r.log, host)
 		got, _ := r.ctrl.resolve(target)
 		return got

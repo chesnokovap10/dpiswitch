@@ -7,7 +7,7 @@
     <input type="search" id="vfilter" placeholder="{{.T "Filter by name"}}" value="{{$d.Q}}" data-filter="vtable vtabs" style="width:240px">
     <span class="spacer"></span>
     <form method="post" action="/act/reset" id="vresetform" data-confirm="{{$d.ResetAsk .}}">
-      <input type="hidden" name="net" value="{{$d.Net}}">
+      <input type="hidden" name="net" value="{{or $d.Net $d.Cur}}">
       <button class="danger" id="vreset" data-busy="{{.T "Resetting…"}}">{{.T "Reset verdicts…"}}</button>
     </form>
   </div>
@@ -32,7 +32,7 @@
 {{define "table"}}{{$d := .Data}}{{$v := .}}
 {{if not $d.Rows}}<div class="empty">{{if $d.Q}}{{.T "Nothing matches the filter."}}{{else if eq $d.Cat "direct"}}{{.T "No site goes direct yet: the detector checks the sites you open and moves the unblocked ones here."}}{{else}}{{.T "None."}}{{end}}</div>
 {{else if eq $d.Cat "direct"}}
-<table class="vtable">
+<table class="vtable" data-network="{{or $d.Net $d.Cur}}">
   <thead><tr><th data-sort="name">{{.T "Name"}}</th><th data-sort="dec">{{.T "Decided"}}</th><th data-sort="left">{{.T "Checked again in"}}</th><th data-sort="node">{{.T "Node probed"}}</th><th class="c-x"></th></tr></thead>
   <tbody>{{range $d.Rows}}
     {{if .Fam}}<tr {{template "vkey" .}}><td><b>{{.Domain}}</b>{{template "uni" .}}</td><td colspan="3" class="muted">{{$v.Tf "whole domain: %d clean subdomains, none blocked" .Fam}}</td>{{template "vx" $v}}</tr>
@@ -40,7 +40,7 @@
   {{end}}</tbody>
 </table>
 {{else}}
-<table class="vtable">
+<table class="vtable" data-network="{{or $d.Net $d.Cur}}">
   <thead><tr><th data-sort="name">{{.T "Name"}}</th><th data-sort="why">{{.T "Why"}}</th><th data-sort="dec">{{.T "Decided"}}</th><th data-sort="left">{{.T "Checked again in"}}</th><th class="c-x"></th></tr></thead>
   <tbody>{{range $d.Rows}}
     <tr {{template "vkey" .}}><td>{{.Domain}}{{template "uni" .}}{{if .Addr}} <span class="muted">({{$v.T "address, no name"}})</span>{{end}}</td>
