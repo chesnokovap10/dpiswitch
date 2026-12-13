@@ -41,9 +41,7 @@ func TestCorePrivateIPRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	out, _ = localCoreHealth(t, out)
-	socks, api := freePort(t), freePort(t)
-	ls := fmt.Sprintf("listeners:\n  - name: in-rules\n    type: socks\n    listen: 127.0.0.1\n    port: %d\n", socks)
-	ctrl, log := startCore(t, core, coreSafe(t, out, ls, api, freePort(t)), api)
+	ctrl, log, socks := startRuleCore(t, core, out, "192.168.33.103")
 	check := func(host, want string) {
 		t.Helper()
 		socksDialHost(t, socks, host, 80)

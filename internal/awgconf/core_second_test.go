@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
-	"regexp"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -67,8 +64,6 @@ func TestCoreSecondSwitch(t *testing.T) {
 		ctrl      *coreAPI
 		log       *coreLog
 		socks     int
-		stop      func()
-		cfg       string
 		healthURL string
 	}
 	start := func() run {
@@ -86,10 +81,8 @@ func TestCoreSecondSwitch(t *testing.T) {
 		out, healthURL := localCoreHealth(t, out)
 		out = withRouteTestHosts(out)
 		out = strings.ReplaceAll(out, "    timeout: 15000\n", "    timeout: 3000\n")
-		socks, api := freePort(t), freePort(t)
-		ls := fmt.Sprintf("listeners:\n  - name: in-rules\n    type: socks\n    listen: 127.0.0.1\n    port: %d\n", socks)
-		ctrl, log, stop := runCore(t, core, coreSafe(t, out, ls, api, freePort(t)), api)
-		return run{ctrl: ctrl, log: log, socks: socks, stop: stop, cfg: out, healthURL: healthURL}
+		ctrl, log, socks := startRuleCore(t, core, out, hostBlock)
+		return run{ctrl: ctrl, log: log, socks: socks, healthURL: healthURL}
 	}
 	up := func(r run, tunnels ...string) {
 		t.Helper()
@@ -210,43 +203,6 @@ func TestCoreSecondSwitch(t *testing.T) {
 		t.Errorf("switched on again: what no list names goes %s", got)
 	}
 	s3.close()
-}
-
-// runCore: startCore with the way to stop the core before the test ends,
-// as the service stops one it restarts
-func runCore(t *testing.T, core, cfg string, api int) (*coreAPI, *coreLog, func()) {
-	t.Helper()
-	secret := regexp.MustCompile(`(?m)^secret: '([^']*)'`).FindStringSubmatch(cfg)
-	if secret == nil {
-		t.Fatal("no secret in the config")
-	}
-	if err := os.WriteFile(paths.Config(), []byte(cfg), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	log := &coreLog{}
-	cmd := exec.Command(core, "-d", paths.DataDir(), "-f", paths.Config())
-	cmd.Stdout, cmd.Stderr = log, log
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	var once sync.Once
-	stop := func() {
-		once.Do(func() {
-			cmd.Process.Kill()
-			cmd.Wait()
-		})
-	}
-	t.Cleanup(func() {
-		stop()
-		if t.Failed() {
-			t.Logf("the core's log:\n%s", log.String())
-		}
-	})
-	ctrl := &coreAPI{base: fmt.Sprintf("http://127.0.0.1:%d", api), secret: secret[1]}
-	if !ctrl.wait(15 * time.Second) {
-		t.Fatal("the core did not come up")
-	}
-	return ctrl, log, stop
 }
 
 // udpTap: a tunnel's server as the core reaches it -- a UDP relay in front

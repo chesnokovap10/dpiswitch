@@ -137,9 +137,7 @@ func coreCells(t *testing.T, core, peer, mode string, r row, alive map[string]bo
 		t.Fatal("the config no longer has the check's timeout of 15 s: the test needs updating")
 	}
 	out = strings.ReplaceAll(out, "    timeout: 15000\n", "    timeout: 3000\n")
-	socks, api := freePort(t), freePort(t)
-	ls := fmt.Sprintf("listeners:\n  - name: in-rules\n    type: socks\n    listen: 127.0.0.1\n    port: %d\n", socks)
-	ctrl, log := startCore(t, core, coreSafe(t, out, ls, api, freePort(t)), api)
+	ctrl, log, socks := startRuleCore(t, core, out, hostBlock)
 
 	// the check has had its say on every tunnel loaded
 	for _, tn := range tunnels {
@@ -211,6 +209,28 @@ func coreCells(t *testing.T, core, peer, mode string, r row, alive map[string]bo
 		}
 	}
 	return len(cells)
+}
+
+// The API, rules and SOCKS listener are available before mihomo finishes
+// loading providers. Until OnRunning, it drops inbound connections. Wait
+// for an actual routing decision on a blocked destination, on a separate
+// port so the probe can never satisfy a test's port-80 log assertion.
+func startRuleCore(t *testing.T, core, out, blocked string) (*coreAPI, *coreLog, int) {
+	t.Helper()
+	socks, api := freePort(t), freePort(t)
+	ls := fmt.Sprintf("listeners:\n  - name: in-rules\n    type: socks\n    listen: 127.0.0.1\n    port: %d\n", socks)
+	ctrl, log := startCore(t, core, coreSafe(t, out, ls, api, freePort(t)), api)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		socksDialHost(t, socks, blocked, 81)
+		time.Sleep(50 * time.Millisecond)
+		if strings.Contains(log.String(), "--> "+blocked+":81 ") {
+			return ctrl, log, socks
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("core did not route the readiness probe to %s:81", blocked)
+		}
+	}
 }
 
 func withRouteTestHosts(out string) string {

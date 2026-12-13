@@ -3,7 +3,6 @@
 package awgconf
 
 import (
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -94,9 +93,7 @@ func TestRegressionCoreStartup(t *testing.T) {
 	}
 	out, _ = localCoreHealth(t, out)
 	out += "\nhosts:\n  'c.example': 192.0.2.19\n"
-	socks, api := freePort(t), freePort(t)
-	ls := fmt.Sprintf("listeners:\n  - name: in-rules\n    type: socks\n    listen: 127.0.0.1\n    port: %d\n", socks)
-	ctrl, log := startCore(t, coreBinary(t), coreSafe(t, out, ls, api, freePort(t)), api)
+	ctrl, log, socks := startRuleCore(t, coreBinary(t), out, hostBlock)
 	socksDialHost(t, socks, hostClean, 80)
 	rule, target := routedBy(t, log, hostClean)
 	got, chain := ctrl.resolve(target)
