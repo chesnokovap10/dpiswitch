@@ -1,11 +1,7 @@
 # Builds a minimal mihomo.exe for DPI Switch into .\dist
 #
-# The source is the public fork of mihomo (see DPISWITCH.md there): the
-# upstream commit the program was tested with, the cut below already made,
-# every dependency in vendor/, and mipstack ahead of upstream's -- the one
-# where a peer's ICMP error no longer ends a UDP session through a WireGuard
-# outbound, which left BitTorrent's uTP and DHT through the tunnel with
-# nothing.
+# The public fork keeps the protocol restrictions and vendored dependencies,
+# including DPI Switch's WireGuard transport recovery patch. See DPISWITCH.md.
 #
 # Only what DPI Switch uses is kept:
 #  - outbounds: wireguard (AmneziaWG), and direct for direct-split, the one
@@ -20,18 +16,8 @@
 # then drops their code. Build tags drop the embedded Tailscale, ZeroTier and
 # EasyTier stacks and Hysteria's fake-TCP; -s -w strips debug symbols.
 param(
-    # pinned commit of the fork: upstream v1.19.33 (Alpha 3f27ef39; its
-    # mipstack 9a80a07e has the ICMP fix and 18 TCP fixes since the last
-    # pin), the cut, vendor/, the WireGuard outbound reading the
-    # stack one packet at a time (the first DNS queries after a start went
-    # unanswered on half the starts), the API narrowed to what DPI Switch
-    # calls, and UDP on a SOCKS listener with users only through an
-    # association, and a direct outbound that cuts the ClientHello
-    # (tls-split), cutting the name inside the registered domain's label,
-    # and a decoy QUIC Initial ahead of the first one (quic-fake);
-    # independent UDP transport recovery for each WireGuard outbound;
-    # see DPISWITCH.md there
-    [string]$Commit = "559408ce565beef1628f6c0ea2371f352a00cc8a",
+    # mihomo Alpha af0c8cd6 (v1.19.35) plus the DPI Switch changes.
+    [string]$Commit = "e0db1bde21f1adc2057c04090c797ff85dc637e8",
     [string]$Repo = "https://github.com/chesnokovap10/mihomo-dpiswitch.git",
     # Existing clean checkout at Commit; never reset it.
     [string]$SourcePath = ""
@@ -101,11 +87,9 @@ try {
     $env:CGO_ENABLED = "0"
     go test -mod=vendor -tags $tags github.com/metacubex/sing-wireguard
     if ($LASTEXITCODE) { throw "UDP transport recovery tests failed" }
-    go test -mod=vendor -tags $tags ./component/resolver/... ./component/hostpolicy ./adapter/outbound ./component/sniffer ./dns ./tunnel ./tunnel/statistic ./hub/route
-    if ($LASTEXITCODE) { throw "the core hosts policy tests failed" }
-    go test -mod=vendor -tags $tags -run TestSystemHostsDirectOnlyConfig ./config
-    if ($LASTEXITCODE) { throw "the core hosts policy config test failed" }
-    go build -trimpath -tags $tags -ldflags "-s -w" -o $out .
+    go test -mod=vendor -tags $tags ./component/resolver/... ./component/hostpolicy ./adapter/outbound ./component/sniffer ./dns ./tunnel ./tunnel/statistic ./hub/route ./adapter/inbound ./listener/socks ./common/convert ./config
+    if ($LASTEXITCODE) { throw "the core regression tests failed" }
+    go build -mod=vendor -trimpath -tags $tags -ldflags "-s -w" -o $out .
     if ($LASTEXITCODE) { throw "the core did not build" }
 } finally {
     $env:CGO_ENABLED = $cgo
@@ -124,12 +108,12 @@ Write-Host ("done: {0} ({1:N1} MB, tags: {2})" -f $out, ((Get-Item $out).Length 
 # (TestCoreLockedDown). And what it answers to AAAA: a stand-in address with
 # IPv6 on, none with it off -- the adapter has no IPv6 then, and a real
 # address would be dialled past the core (TestCoreAAAA).
-Write-Host "checking the core: tunnel only never goes direct, the tables of the help, the lock-down, AAAA, independent transport recovery"
+Write-Host "checking the core: tunnel only never goes direct, the tables of the help, the lock-down, AAAA, independent transport recovery, tunnel switching, private routes, startup"
 $prev = $env:DPISWITCH_CORE
 Push-Location $root
 try {
     $env:DPISWITCH_CORE = $out
-    go test -tags routing -timeout 20m -run 'TestCoreFailClosed|TestCoreTables|TestCoreLockedDown|TestCoreAAAA|TestCoreTransportRecovery' -count=1 ./internal/awgconf
+    go test -tags routing -timeout 20m -run '^(TestCoreFailClosed|TestCoreTables|TestCoreLockedDown|TestCoreAAAA|TestCoreTransportRecovery|TestCoreSecondSwitch|TestCorePrivateIPRoutes|TestRegressionCoreStartup)$' -count=1 ./internal/awgconf
     if ($LASTEXITCODE) { throw "the new core does not route as the help's tables say, is not locked down, or answers AAAA otherwise: do not ship it" }
 } finally {
     $env:DPISWITCH_CORE = $prev
