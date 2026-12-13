@@ -37,6 +37,9 @@ func TestLiveLab(t *testing.T) {
 	itype := func(n uint32) *wf.Match {
 		return &wf.Match{Field: wf.FieldInterfaceType, Op: wf.MatchTypeEqual, Value: n}
 	}
+	// Lab variants deliberately omit the real core permit. Limit their
+	// effect to the probe process, including when a tunnel is busy.
+	app := testProcessMatch(t)
 	udp := &wf.Match{Field: wf.FieldIPProtocol, Op: wf.MatchTypeEqual, Value: wf.IPProtoUDP}
 
 	spec, err := wf.New(&wf.Options{Name: "lab: the record", Dynamic: true})
@@ -88,7 +91,7 @@ func TestLiveLab(t *testing.T) {
 		for i, r := range v.rules {
 			err := s.AddRule(&wf.Rule{ID: ruleKey(i), Name: "lab rule", Layer: wf.LayerALEAuthConnectV4,
 				Sublayer: sublayerKey, Provider: providerKey, Weight: r.weight, Action: r.action,
-				Conditions: append([]*wf.Match{udp}, r.conds...)})
+				Conditions: append([]*wf.Match{udp, app}, r.conds...)})
 			if err != nil {
 				t.Errorf("%s: AddRule %d: %v", v.name, i, err)
 				failed = true

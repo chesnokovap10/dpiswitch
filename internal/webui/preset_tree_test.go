@@ -144,21 +144,25 @@ func TestCustomPresetCategoryCRUD(t *testing.T) {
 	}
 }
 
-// Optional static fixture for browser checks. testServer isolates the real
-// service, API and user settings; the browser gets only rendered HTML/assets.
+// Always check the page rendered by the real handler. Exporting the
+// isolated fixture and serving it to a browser are optional.
 func TestPresetTreeBrowserFixture(t *testing.T) {
-	dir := os.Getenv("DPISWITCH_UI_FIXTURE_DIR")
-	if dir == "" {
-		t.Skip("browser fixture not requested")
-	}
 	s, _ := testServer(t)
 	secondOn(t)
 	if _, err := ctl.UpdateSettings(paths.Settings(), func(set *ctl.Settings) error { set.Awg2Presets = []string{"claude"}; return nil }); err != nil {
 		t.Fatal(err)
 	}
-	w := do(t, s.Handler(), "GET", "/awg2", nil, map[string]string{"Cookie": "lang=ru"})
-	if w.Code != 200 {
-		t.Fatal(w.Code)
+	w := do(t, s.Handler(), "GET", "/lists", nil, map[string]string{"Cookie": "lang=ru"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET /lists: HTTP %d", w.Code)
+	}
+	html := w.Body.String()
+	if !strings.Contains(html, "data-preset-tree") || !strings.Contains(html, "name=\"claude\" checked") {
+		t.Fatal("GET /lists: missing preset tree or selected Claude preset")
+	}
+	dir := os.Getenv("DPISWITCH_UI_FIXTURE_DIR")
+	if dir == "" {
+		return
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "static"), 0755); err != nil {
 		t.Fatal(err)

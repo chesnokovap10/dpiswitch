@@ -206,7 +206,7 @@ func TestLive(t *testing.T) {
 	// round: every probe sent, and then asked of the record, which wants
 	// moments to have the drop in it -- a packet expected dropped is waited
 	// for, one expected through is asked after a pause
-	round := func(label string, wantDropped func(liveProbe) bool) {
+	round := func(label string, wantDropped func(liveProbe) bool) []flow {
 		t.Helper()
 		since := time.Now().Add(-time.Second)
 		flows := make([]flow, len(probes))
@@ -215,6 +215,7 @@ func TestLive(t *testing.T) {
 			flows[i], sent[i] = p.send()
 		}
 		time.Sleep(400 * time.Millisecond)
+		var blocked []flow
 		for i, p := range probes {
 			if sent[i] != nil {
 				t.Errorf("%s: %s: the send failed, and a block gives no error: %v", label, p.name, sent[i])
@@ -229,7 +230,11 @@ func TestLive(t *testing.T) {
 			if got != wantDropped(p) {
 				t.Errorf("%s: %s: dropped %v, want %v", label, p.name, got, wantDropped(p))
 			}
+			if wantDropped(p) {
+				blocked = append(blocked, flows[i])
+			}
 		}
+		return blocked
 	}
 
 	// 1: before -- none of them is dropped; one that is says another
@@ -260,29 +265,25 @@ func TestLive(t *testing.T) {
 		t.Fatalf("Ensure: %v, %v", ch, err)
 	}
 	t.Logf("the guard is in: %d filters", g.Rules())
-	round("guard", func(p liveProbe) bool { return p.guarded })
+	blocked := round("guard", func(p liveProbe) bool { return p.guarded })
 
-	// the core the service really runs is let through: with the guard in, not
-	// one of its packets is in the engine's record of drops. The whole point --
-	// a permit that did not match it would cut the tunnel's own packets off.
 	if strings.EqualFold(filepath.Base(core), "mihomo.exe") {
-		own, all := 0, 0
-		if evs, err := spec.DropEvents(); err == nil {
-			for _, ev := range evs {
-				if ev.IPProtocol != 17 || ev.Timestamp.Before(guardSince) {
-					continue
-				}
-				all++
-				if strings.HasSuffix(strings.ToLower(ev.AppID), `\core\mihomo.exe`) {
-					own++
-					t.Logf("the core's packet dropped: %v -> %v, %s", ev.LocalAddr, ev.RemoteAddr, ev.AppID)
-				}
-			}
+		app, err := wf.AppID(core)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if own > 0 {
-			t.Errorf("%d packets of the core dropped with the guard in: its permit does not match it", own)
+		events, err := spec.DropEvents()
+		if err != nil {
+			t.Fatalf("reading guard events: %v", err)
 		}
-		t.Logf("the core's packets dropped with the guard in: %d (of %d dropped since)", own, all)
+		own, filters, err := coreDrops(events, guardSince, blocked, app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if own != 0 {
+			t.Errorf("guard blocked %d packets of the core", own)
+		}
+		t.Logf("guard: %d probe flows, %d blocking filters, %d core drops", len(blocked), filters, own)
 	}
 
 	// the guard looks at itself with the engine's own answer, and reads the
@@ -320,6 +321,19 @@ func TestLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// While the test stands in for the core, its block rules must not
+	// apply to the real core. Leave both rounds with the real plan intact.
+	app := testProcessMatch(t)
+	g.open = func(p plan) (engine, error) {
+		if p.core == self {
+			for _, r := range p.rules {
+				if r.Action == wf.ActionBlock {
+					r.Conditions = append(r.Conditions, app)
+				}
+			}
+		}
+		return openWFP(p)
+	}
 	if ch, err := g.Ensure(self); err != nil || ch != Replaced {
 		t.Fatalf("Ensure for another core: %v, %v", ch, err)
 	}
@@ -336,6 +350,68 @@ func TestLive(t *testing.T) {
 		t.Fatalf("Ensure after a lift: %v, %v", ch, err)
 	}
 	round("put again", func(p liveProbe) bool { return p.guarded })
+}
+
+func testProcessMatch(t *testing.T) *wf.Match {
+	t.Helper()
+	app, err := wf.AppID(testExe(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &wf.Match{Field: wf.FieldALEAppID, Op: wf.MatchTypeEqual, Value: app}
+}
+
+// The WFP event log is system-wide. Identify the blocking filters by
+// this round's probe tuples before counting drops of the real core. A
+// previous lab session or another provider may also have dropped UDP.
+func coreDrops(events []*wf.DropEvent, since time.Time, blocked []flow, app string) (int, int, error) {
+	if len(blocked) == 0 {
+		return 0, 0, fmt.Errorf("no blocked probes to identify the guard")
+	}
+	ids := make(map[uint64]bool)
+	for _, f := range blocked {
+		found := false
+		for _, e := range events {
+			if e.IPProtocol == uint8(wf.IPProtoUDP) && !e.Timestamp.Before(since) && e.LocalAddr == unzoned(f.local) && e.RemoteAddr == unzoned(f.remote) && e.FilterID != 0 {
+				ids[e.FilterID] = true
+				found = true
+			}
+		}
+		if !found {
+			return 0, 0, fmt.Errorf("no WFP filter ID for a blocked probe to %v", f.remote)
+		}
+	}
+	n := 0
+	for _, e := range events {
+		if e.IPProtocol == uint8(wf.IPProtoUDP) && !e.Timestamp.Before(since) && ids[e.FilterID] && strings.EqualFold(e.AppID, app) {
+			n++
+		}
+	}
+	return n, len(ids), nil
+}
+
+func TestCoreDropAttribution(t *testing.T) {
+	now := time.Now()
+	f := flow{netip.MustParseAddrPort("192.0.2.10:12345"), netip.MustParseAddrPort("192.0.2.1:9")}
+	probe := &wf.DropEvent{IPProtocol: 17, Timestamp: now, LocalAddr: f.local, RemoteAddr: f.remote, FilterID: 42}
+	events := []*wf.DropEvent{
+		{IPProtocol: 17, Timestamp: now, FilterID: 11, AppID: "core"},
+		{IPProtocol: 17, Timestamp: now.Add(-time.Millisecond), FilterID: 42, AppID: "core"},
+		{IPProtocol: 6, Timestamp: now, FilterID: 42, AppID: "core"},
+		{IPProtocol: 17, Timestamp: now, FilterID: 42, AppID: "other"},
+		probe,
+	}
+	if n, k, err := coreDrops(events, now, []flow{f}, "core"); err != nil || n != 0 || k != 1 {
+		t.Fatalf("unrelated drops: %d, filters %d: %v", n, k, err)
+	}
+	events = append(events, &wf.DropEvent{IPProtocol: 17, Timestamp: now, FilterID: 42, AppID: "CORE"})
+	if n, _, err := coreDrops(events, now, []flow{f}, "core"); err != nil || n != 1 {
+		t.Fatalf("real drop missed: %d, %v", n, err)
+	}
+	probe.FilterID = 0
+	if _, _, err := coreDrops(events, now, []flow{f}, "core"); err == nil {
+		t.Fatal("missing filter ID accepted")
+	}
 }
 
 // besideKeys: the plan under keys of its own, to stand in the engine beside
