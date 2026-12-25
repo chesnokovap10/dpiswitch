@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -297,7 +298,8 @@ func (c *Conf) Render() (string, error) { return render(c) }
 func RenderNoFirst() (string, error) { return render(nil) }
 
 // render: the configuration for the first tunnel c, nil for none.
-func render(c *Conf) (string, error) {
+func render(c *Conf, extra ...string) (string, error) {
+	suffixes := slices.Concat(localSuffixes, extra)
 	var host string
 	if c != nil {
 		var err error
@@ -525,7 +527,7 @@ func render(c *Conf) (string, error) {
 		w("  fake-ip-range6: '2001:2::/48'")
 	}
 	w("  fake-ip-filter:")
-	for _, z := range localPatterns() {
+	for _, z := range localPatterns(suffixes) {
 		w("    - %s", yq(z))
 	}
 	if c != nil && net.ParseIP(host) == nil {
@@ -562,7 +564,7 @@ func render(c *Conf) (string, error) {
 	w("  nameserver-policy:")
 	w("    %s:", yq("*,+.local"))
 	w("      - %s", yq("udp://"+localdns.Addr))
-	w("    %s:", yq(strings.Join(localUnicastPatterns(), ",")))
+	w("    %s:", yq(strings.Join(localUnicastPatterns(suffixes), ",")))
 	w("      - 'dhcp://system'")
 	w("      - 'system'")
 	w("  direct-nameserver:")
@@ -871,7 +873,7 @@ func render(c *Conf) (string, error) {
 	w("  # the same networks by name. An IP rule with no-resolve never fires for")
 	w("  # a connection that carries a domain, and a request to the router does.")
 	w("  - DOMAIN-REGEX,^[^.]+$,DIRECT")
-	for _, s := range localSuffixes {
+	for _, s := range suffixes {
 		w("  - DOMAIN-SUFFIX,%s,DIRECT", s)
 	}
 	for _, d := range localExact {
@@ -1015,10 +1017,10 @@ var (
 )
 
 // localPatterns: what fake-ip and the DNS policy match on.
-func localPatterns() []string {
-	out := make([]string, 0, 1+len(localSuffixes)+len(localExact))
+func localPatterns(suffixes []string) []string {
+	out := make([]string, 0, 1+len(suffixes)+len(localExact))
 	out = append(out, "*") // one label only: not *.com or public FQDNs
-	for _, s := range localSuffixes {
+	for _, s := range suffixes {
 		out = append(out, "+."+s)
 	}
 	return append(out, localExact...)
@@ -1026,9 +1028,9 @@ func localPatterns() []string {
 
 // localUnicastPatterns excludes multicast names: asking "system" for these
 // while NRPT is active would reenter the core instead of reaching mDNS.
-func localUnicastPatterns() []string {
+func localUnicastPatterns(suffixes []string) []string {
 	var out []string
-	for _, p := range localPatterns() {
+	for _, p := range localPatterns(suffixes) {
 		if p != "*" && p != "+.local" {
 			out = append(out, p)
 		}
@@ -1200,7 +1202,7 @@ var cacheAddr = dnscache.Serving
 // keys: it is replaced whole, readable by the owner alone besides SYSTEM
 // and the administrators (see paths.WriteServiceSecret). Returns true if
 // anything changed.
-func Regenerate() (bool, error) {
+func Regenerate(extra ...string) (bool, error) {
 	c, err := ParseFile(paths.SourceConf())
 	if errors.Is(err, fs.ErrNotExist) {
 		c, err = nil, nil
@@ -1208,7 +1210,7 @@ func Regenerate() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	out, err := render(c)
+	out, err := render(c, extra...)
 	if err != nil {
 		return false, err
 	}

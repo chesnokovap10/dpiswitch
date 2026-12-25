@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"dpiswitch/internal/awgconf"
 )
 
 // Without a suffix, GetAddrInfoW does not issue a DNS query for a flat name
@@ -46,4 +48,35 @@ func needsLocalSuffix(a adapter) bool {
 		}
 	}
 	return false
+}
+
+// Ignore a transient loss of all routes. The next usable network may be
+// the same one, in which case there is no reason to interrupt the core.
+func activeSuffixes() ([]string, bool) {
+	ads, err := adapters()
+	if err != nil {
+		return nil, false
+	}
+	v4, err := defaultRoutes4()
+	if err != nil {
+		return nil, false
+	}
+	v6, err := defaultRoutes6()
+	if err != nil {
+		v6 = nil
+	}
+	return uplinkSuffixes(ads, v4, v6)
+}
+
+func uplinkSuffixes(ads []adapter, v4, v6 map[uint32]bool) ([]string, bool) {
+	var raw []string
+	for _, a := range ads {
+		if !a.up || a.ours() {
+			continue
+		}
+		if v4[a.index] && a.usable() || v6[a.index6] && len(a.v6) > 0 {
+			raw = append(raw, a.suffix)
+		}
+	}
+	return awgconf.LocalExtras(raw), len(raw) > 0
 }

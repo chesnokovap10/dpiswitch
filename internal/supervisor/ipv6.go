@@ -149,7 +149,7 @@ func (s *Supervisor) checkIPv6(ctx context.Context) {
 		if err := savePrints(paths.TunnelIPv6Peers(), peerPrints()); err != nil {
 			log.Printf("IPv6 state's peers not saved: %v", err)
 		}
-		changed, err := awgconf.Regenerate()
+		changed, err := awgconf.Regenerate(s.suffixes...)
 		if err != nil {
 			log.Printf("config not rebuilt after the IPv6 check: %v", err)
 			return

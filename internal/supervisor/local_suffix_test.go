@@ -23,3 +23,25 @@ func TestLocalSuffixScope(t *testing.T) {
 		}
 	}
 }
+
+func TestUplinkSuffixes(t *testing.T) {
+	ip := []net.IP{net.IPv4(192, 168, 0, 2).To4()}
+	ads := []adapter{
+		{up: true, index: 1, v4: ip, suffix: "IGD_Rostelecom."},
+		{up: true, index: 2, v4: ip, suffix: "unrouted"},
+		{index: 3, v4: ip, suffix: "down"},
+		{up: true, index: 4, v4: ip, name: "Meta", suffix: "tunnel"},
+		{up: true, index6: 5, v6: []net.IP{net.ParseIP("2001:db8::1")}, suffix: "office.corp"},
+	}
+	routes := map[uint32]bool{1: true, 3: true, 4: true}
+	if got, ok := uplinkSuffixes(ads, routes, map[uint32]bool{5: true}); !ok || len(got) != 2 || got[0] != "igd_rostelecom" || got[1] != "office.corp" {
+		t.Fatal(got, ok)
+	}
+	if _, ok := uplinkSuffixes(ads, nil, nil); ok {
+		t.Fatal("offline")
+	}
+	ads[0].suffix = ""
+	if got, ok := uplinkSuffixes(ads, routes, nil); !ok || len(got) != 0 {
+		t.Fatal("old suffix must be removed", got, ok)
+	}
+}

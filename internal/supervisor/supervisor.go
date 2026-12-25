@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -40,7 +41,8 @@ type Supervisor struct {
 	job     windows.Handle
 	// v6mu: the start of a core, which resets what the IPv6 check found, and
 	// a check writing what it found, one at a time -- see commitV6
-	v6mu sync.Mutex
+	v6mu     sync.Mutex
+	suffixes []string // extra local DNS suffixes of this core, protected by v6mu
 	// stopMu: one stop of the core at a time. A restart is asked for by the
 	// health check and by the controller (DNS or IPv6 settings changed), and
 	// the service's own stop may come on top: each used to shut the same
@@ -247,7 +249,8 @@ func (s *Supervisor) runCore(ctx context.Context) error {
 	// the DNS cache as the settings have it, before the config is built:
 	// the core asks the cache only while it answers
 	set := s.dnsCache()
-	if changed, err := awgconf.Regenerate(); err != nil {
+	s.suffixes, _ = activeSuffixes()
+	if changed, err := awgconf.Regenerate(s.suffixes...); err != nil {
 		s.v6mu.Unlock()
 		return fmt.Errorf("cannot rebuild core config: %w", err)
 	} else if changed {
@@ -510,6 +513,15 @@ func (s *Supervisor) keepHealthy(ctx context.Context) {
 				hc.secret = sec
 			}
 			if err := hc.coreHealth(); err == nil {
+				if current, ok := activeSuffixes(); ok {
+					s.v6mu.Lock()
+					changed := !slices.Equal(current, s.suffixes)
+					s.v6mu.Unlock()
+					if changed {
+						log.Println("local DNS suffixes changed, restarting the core")
+						s.restartCore()
+					}
+				}
 				if fails > 0 {
 					log.Println("core API responding again")
 				}
