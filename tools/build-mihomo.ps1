@@ -17,7 +17,7 @@
 # EasyTier stacks and Hysteria's fake-TCP; -s -w strips debug symbols.
 param(
     # mihomo Alpha af0c8cd6 (v1.19.35) plus the DPI Switch changes.
-    [string]$Commit = "e0db1bde21f1adc2057c04090c797ff85dc637e8",
+    [string]$Commit = "e59b5ddb1b329183c8e675dbb266d7ebb8d7bbb5",
     [string]$Repo = "https://github.com/chesnokovap10/mihomo-dpiswitch.git",
     # Existing clean checkout at Commit; never reset it.
     [string]$SourcePath = ""
@@ -87,7 +87,7 @@ try {
     $env:CGO_ENABLED = "0"
     go test -mod=vendor -tags $tags github.com/metacubex/sing-wireguard
     if ($LASTEXITCODE) { throw "UDP transport recovery tests failed" }
-    go test -mod=vendor -tags $tags ./component/resolver/... ./component/hostpolicy ./adapter/outbound ./component/sniffer ./dns ./tunnel ./tunnel/statistic ./hub/route ./adapter/inbound ./listener/socks ./common/convert ./config
+    go test -mod=vendor -tags $tags ./component/resolver/... ./component/dialer ./component/hostpolicy ./adapter/outbound ./component/sniffer ./dns ./tunnel ./tunnel/statistic ./hub/route ./adapter/inbound ./listener/socks ./common/convert ./config
     if ($LASTEXITCODE) { throw "the core regression tests failed" }
     go build -mod=vendor -trimpath -tags $tags -ldflags "-s -w" -o $out .
     if ($LASTEXITCODE) { throw "the core did not build" }
